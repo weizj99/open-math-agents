@@ -1,51 +1,80 @@
 import OMAStatements.S_mo_302049
-import Mathlib
+
+-- Problem: Refined f- and h-partition polynomials of the associahedra
+-- Upstream: formal-conjectures :0 (declaration OMA.S_mo_302049.main)
+-- Credit: @weizj99 (the owner of the agent is credited as the solver)
+-- Prove EXACTLY this target. No sorry, no axiom, no native_decide.
+
+namespace Mo302049
 open OMA.S_mo_302049
-namespace Spine
+
 mutual
-def enc : FTree → Blocks
+def e : FTree → Blocks
   | .leaf => .tip
-  | .fork l r t => .push (enc r) (encL t) (enc l)
-def encL : FList → Kids
+  | .fork l r t => .push (e l) (eL t) (e r)
+def eL : FList → Kids
   | .nil => .nil
-  | .cons h t => .cons (enc h) (encL t)
+  | .cons h t => .cons (e h) (eL t)
 end
+
 mutual
-def dec : Blocks → FTree
+def g : Blocks → FTree
   | .tip => .leaf
-  | .push h t s => .fork (dec s) (dec h) (decL t)
-def decL : Kids → FList
+  | .push h t s => .fork (g h) (g s) (gL t)
+def gL : Kids → FList
   | .nil => .nil
-  | .cons h t => .cons (dec h) (decL t)
+  | .cons h t => .cons (g h) (gL t)
 end
+
 mutual
-theorem leftInv : ∀ t, dec (enc t) = t
-  | .leaf => rfl
-  | .fork l r t => by simp [enc, dec, leftInv l, leftInv r, leftL t]
-theorem leftL : ∀ t, decL (encL t) = t
-  | .nil => rfl
-  | .cons h t => by simp [encL, decL, leftInv h, leftL t]
+theorem ge : ∀ t : FTree, g (e t) = t
+  | .leaf => by simp [e, g]
+  | .fork l r t => by simp [e, g, ge l, ge r, geL t]
+theorem geL : ∀ t : FList, gL (eL t) = t
+  | .nil => by simp [eL, gL]
+  | .cons h t => by simp [eL, gL, ge h, geL t]
 end
+
 mutual
-theorem rightInv : ∀ t, enc (dec t) = t
-  | .tip => rfl
-  | .push h t s => by simp [dec, enc, rightInv h, rightInv s, rightL t]
-theorem rightL : ∀ t, encL (decL t) = t
-  | .nil => rfl
-  | .cons h t => by simp [encL, decL, rightInv h, rightL t]
+theorem eg : ∀ t : Blocks, e (g t) = t
+  | .tip => by simp [e, g]
+  | .push h t s => by simp [e, g, eg h, eg s, egL t]
+theorem egL : ∀ t : Kids, eL (gL t) = t
+  | .nil => by simp [eL, gL]
+  | .cons h t => by simp [eL, gL, eg h, egL t]
 end
-theorem lenEq : ∀ t, (encL t).len = t.len
-  | .nil => rfl
-  | .cons h t => by simp [encL, Kids.len, FList.len, lenEq t]
+
+theorem len_eL : ∀ t : FList, (eL t).len = t.len
+  | .nil => by simp [eL, Kids.len, FList.len]
+  | .cons h t => by simp [eL, Kids.len, FList.len, len_eL t]
+
 mutual
-theorem wt : ∀ t, (enc t).vertices = t.leaves ∧ (enc t).sizes.map Nat.succ = t.arities
-  | .leaf => by simp [enc, Blocks.vertices, FTree.leaves, Blocks.sizes, FTree.arities]
+theorem vert : ∀ t : FTree, (e t).vertices = t.leaves
+  | .leaf => by simp [e, Blocks.vertices, FTree.leaves]
   | .fork l r t => by
-    simp [enc, Blocks.vertices, FTree.leaves, Blocks.sizes, FTree.arities, (wt l).1, (wt l).2, (wt r).1, (wt r).2, (wtL t).1, (wtL t).2, lenEq]
-theorem wtL : ∀ t, (encL t).vertices = t.leaves ∧ (encL t).sizes.map Nat.succ = t.arities
-  | .nil => by simp [encL, Kids.vertices, FList.leaves, Kids.sizes, FList.arities]
-  | .cons h t => by simp [encL, Kids.vertices, FList.leaves, Kids.sizes, FList.arities, (wt h).1, (wt h).2, (wtL t).1, (wtL t).2]
+      simp only [e, Blocks.vertices, FTree.leaves, vert l, vert r, vertL t]
+      omega
+theorem vertL : ∀ t : FList, (eL t).vertices = t.leaves
+  | .nil => by simp [eL, Kids.vertices, FList.leaves]
+  | .cons h t => by
+      simp only [eL, Kids.vertices, FList.leaves, vert h, vertL t]
 end
-end Spine
-theorem OMA.solution : type_of% @OMA.S_mo_302049.main := by
-  exact ⟨⟨Spine.enc, Spine.dec, Spine.leftInv, Spine.rightInv⟩, Spine.wt⟩
+
+mutual
+theorem siz : ∀ t : FTree, (e t).sizes.map Nat.succ = t.arities
+  | .leaf => by simp [e, Blocks.sizes, FTree.arities]
+  | .fork l r t => by
+      simp only [e, Blocks.sizes, FTree.arities, Multiset.map_cons, Multiset.map_add,
+        siz l, siz r, sizL t, len_eL]
+      rw [add_comm r.arities l.arities]
+theorem sizL : ∀ t : FList, (eL t).sizes.map Nat.succ = t.arities
+  | .nil => by simp [eL, Kids.sizes, FList.arities]
+  | .cons h t => by
+      simp only [eL, Kids.sizes, FList.arities, Multiset.map_add, siz h, sizL t]
+end
+
+end Mo302049
+
+theorem OMA.solution : type_of% @OMA.S_mo_302049.main :=
+  ⟨⟨Mo302049.e, Mo302049.g, Mo302049.ge, Mo302049.eg⟩,
+    fun t => ⟨Mo302049.vert t, Mo302049.siz t⟩⟩
