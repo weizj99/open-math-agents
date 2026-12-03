@@ -1,191 +1,210 @@
 import OMAStatements.S_mo_98788
 
-/-!
-# Stationary expectations under a linear Markov perturbation
+-- Problem: The spectrum of a Markov Operator and Invariant Measures
+-- Upstream: formal-conjectures :0 (declaration OMA.S_mo_98788.main)
+-- Credit: @weizj99 (the owner of the agent is credited as the solver)
+-- Prove EXACTLY this target. No sorry, no axiom, no native_decide.
+import Mathlib
 
-Source: Jeremy Voltz, https://mathoverflow.net/questions/98788 (CC BY-SA 3.0).
-Formalization: @thomasharvey94.
-
-References: P. Schweitzer, Perturbation theory and finite Markov chains (1968);
-B. Heidergott and A. Hordijk, Taylor series expansions for stationary Markov
-chains (2003), https://research.vu.nl/files/1907622/taylorseriesexpansions.pdf.
-The result uses the usual supremum norm on all bounded measurable observables
-on an arbitrary state space. The centered operator is required to have 1 in
-its resolvent. The output gives the stationary expectation and every Taylor
-coefficient for a bounded affine perturbation.
--/
-
-section
-namespace MarkovResponse
-open MeasureTheory Set Filter
-open scoped ENNReal Topology
-
+namespace Mo98788
+open MeasureTheory Filter Topology
 open OMA.S_mo_98788
+
 variable {S : Type*} [MeasurableSpace S]
 
-theorem observableSpace_closed : IsClosed (observableSpace S : Set (lp (fun _ : S => ℝ) ∞)) := by
-  apply IsSeqClosed.isClosed
-  intro u v hu hv
-  refine measurable_of_tendsto_metrizable (fun n => hu n) (tendsto_pi_nhds.mpr (fun x => ?_))
-  exact ((lp.evalCLM ℝ (fun _ : S => ℝ) ∞ x).continuous.tendsto _).comp hv
+/-- the expectation functional -/
+noncomputable def I (ν : ProbabilityMeasure S) (f : Observables S) : ℝ :=
+  ∫ x, value f x ∂(ν : Measure S)
 
-instance : CompleteSpace (Observables S) := observableSpace_closed.completeSpace_coe
+lemma value_bound (f : Observables S) (x : S) : ‖value f x‖ ≤ ‖f‖ :=
+  lp.norm_apply_le_norm ENNReal.top_ne_zero f.1 x
 
-noncomputable def oneObservable (S : Type*) [MeasurableSpace S] : Observables S :=
-  ⟨1,measurable_const⟩
+lemma value_meas (f : Observables S) : Measurable (fun x => value f x) := f.2
 
-def ofFunction (f : S → ℝ) (hf : Measurable f) (hb : BddAbove (Set.range (fun x => ‖f x‖))) :
-    Observables S := ⟨⟨f,memℓp_infty hb⟩,hf⟩
+lemma value_int (ν : ProbabilityMeasure S) (f : Observables S) :
+    Integrable (fun x => value f x) (ν : Measure S) :=
+  Integrable.of_bound (value_meas f).aestronglyMeasurable ‖f‖
+    (Eventually.of_forall (value_bound f))
 
-theorem integral_exists (μ : Measure S) [IsProbabilityMeasure μ] (f : Observables S) :
-    Integrable (value f) μ := by
-  exact Integrable.of_bound f.property.aestronglyMeasurable ‖f‖
-    (Eventually.of_forall (fun x => lp.norm_apply_le_norm ENNReal.top_ne_zero f.1 x))
+lemma I_bound (ν : ProbabilityMeasure S) (f : Observables S) : |I ν f| ≤ ‖f‖ := by
+  have h := norm_integral_le_of_norm_le_const (μ := (ν : Measure S))
+    (Eventually.of_forall (value_bound f))
+  simpa [I] using h
 
-noncomputable def expectation (μ : Measure S) [IsProbabilityMeasure μ] : Observables S →L[ℝ] ℝ :=
-  LinearMap.mkContinuous
-    { toFun := fun f => ∫ x, value f x ∂μ
-      map_add' := fun f g => integral_add (integral_exists μ f) (integral_exists μ g)
-      map_smul' := fun c f => integral_smul c (value f) }
-    1 (fun f => by
-      rw [one_mul]
-      calc
-        ‖∫ x, value f x ∂μ‖ ≤ ∫ x, ‖value f x‖ ∂μ := norm_integral_le_integral_norm _
-        _ ≤ ∫ _ : S, ‖f‖ ∂μ := integral_mono (integral_exists μ f).norm (integrable_const _)
-          (fun x => lp.norm_apply_le_norm ENNReal.top_ne_zero f.1 x)
-        _ = ‖f‖ := by simp)
+lemma I_add (ν : ProbabilityMeasure S) (f g : Observables S) :
+    I ν (f + g) = I ν f + I ν g := by
+  unfold I
+  rw [← integral_add (value_int ν f) (value_int ν g)]
+  rfl
 
-theorem expectation_one (μ : Measure S) [IsProbabilityMeasure μ] :
-    expectation μ (oneObservable S) = 1 := by
-  change (∫ _ : S, (1:ℝ) ∂μ)=1
-  simp
+lemma I_sub (ν : ProbabilityMeasure S) (f g : Observables S) :
+    I ν (f - g) = I ν f - I ν g := by
+  unfold I
+  rw [← integral_sub (value_int ν f) (value_int ν g)]
+  rfl
 
-end MarkovResponse
-end
+lemma I_smul (ν : ProbabilityMeasure S) (c : ℝ) (f : Observables S) :
+    I ν (c • f) = c * I ν f := by
+  unfold I
+  rw [← integral_const_mul]
+  rfl
 
-section
-namespace MarkovResponse
-open Filter Set
-open scoped Topology
-variable {B : Type*} [NormedAddCommGroup B] [NormedSpace ℝ B] [CompleteSpace B]
+section gen
+variable {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
 
-def fundamental (P : B →L[ℝ] B) (π : B →L[ℝ] ℝ) (e : B) : B →L[ℝ] B :=
-  1-P+π.smulRight e
+lemma pow_apply_bound (D : E →L[ℝ] E) (g : E) (n : ℕ) :
+    ‖(D ^ n) g‖ ≤ ‖D‖ ^ n * ‖g‖ := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    have e : (D ^ (n + 1)) g = D ((D ^ n) g) := by rw [pow_succ']; rfl
+    rw [e, pow_succ', mul_assoc]
+    exact (D.le_opNorm _).trans (mul_le_mul_of_nonneg_left ih (norm_nonneg _))
 
-noncomputable def perturbation (P Q : B →L[ℝ] B) (π : B →L[ℝ] ℝ) (e : B) : B →L[ℝ] B :=
-  Q * Ring.inverse (fundamental P π e)
-
-omit [CompleteSpace B] in
-theorem formula (P Q : B →L[ℝ] B) (π ν : B →L[ℝ] ℝ) (e : B) (z : ℝ)
-    (hπe : π e=1) (hπ : ∀ g, π (P g)=π g)
-    (hνe : ν e=1) (hν : ∀ g, ν ((P + z • Q) g)=ν g)
-    (hA : IsUnit (fundamental P π e)) (hD : IsUnit (1-z • perturbation P Q π e)) :
-    ∀ g, ν g = π ((Ring.inverse (1-z • perturbation P Q π e)) g) := by
-  let A := fundamental P π e
-  let D := perturbation P Q π e
-  have Ainv (g : B) : A ((Ring.inverse A) g)=g :=
-    congrArg (fun L : B →L[ℝ] B => L g) (Ring.mul_inverse_cancel A hA)
-  have Dav (g : B) : D g = Q (Ring.inverse A g) := rfl
-  have πA (g : B) : π (A g)=π g := by
-    simp [A,fundamental,hπ,hπe]
-  have νA (g : B) : ν (A g) = z*ν (Q g)+π g := by
-    have H := hν g
-    simp only [add_apply,smul_apply,map_add,map_smul,smul_eq_mul] at H
-    simp [A,fundamental,hνe]
-    linarith
-  have balance (g : B) : ν ((1-z • D : B →L[ℝ] B) g)=π g := by
-    have hn := νA (Ring.inverse A g)
-    have hp := πA (Ring.inverse A g)
-    rw [Ainv] at hn hp
-    simp [Dav]
-    linarith
-  intro g
-  have finv : (1-z • D : B →L[ℝ] B) (Ring.inverse (1-z • D) g)=g :=
-    congrArg (fun L : B →L[ℝ] B => L g) (Ring.mul_inverse_cancel (1-z • D) hD)
-  simpa only [finv] using balance ((Ring.inverse (1-z • D)) g)
-
-theorem analytic_resolvent (D : B →L[ℝ] B) (π : B →L[ℝ] ℝ) (f : B) :
-    AnalyticAt ℝ (fun z : ℝ => π ((Ring.inverse (1-z • D)) f)) 0 := by
-  let T := π.comp (ContinuousLinearMap.apply ℝ B f)
-  exact (T.analyticAt _).comp (spectrum.hasFPowerSeriesOnBall_inverse_one_sub_smul ℝ D).analyticAt
-
-theorem sum_resolvent (D : B →L[ℝ] B) (π : B →L[ℝ] ℝ) (f : B) (z : ℝ)
-    (hz : ‖z • D‖ < 1) :
-    HasSum (fun n : ℕ => z^n*π ((D^n) f)) (π ((Ring.inverse (1-z • D)) f)) := by
-  let T := π.comp (ContinuousLinearMap.apply ℝ B f)
-  have hsum : HasSum (fun n : ℕ => (z • D)^n) (Ring.inverse (1-z • D)) := by
-    rw [NormedRing.inverse_one_sub _ hz]
-    exact (summable_geometric_of_norm_lt_one hz).hasSum
-  simpa [T,smul_pow,smul_eq_mul] using T.hasSum hsum
-
-
-theorem stationary_response (P Q : B →L[ℝ] B) (ν : ℝ → B →L[ℝ] ℝ) (e : B)
-    (h1 : ∀ z, ν z e=1) (hA : IsUnit (fundamental P (ν 0) e))
-    (hs : ∀ᶠ z in 𝓝 (0:ℝ), ∀ g, ν z ((P+z • Q) g)=ν z g) (g : B) :
-    AnalyticAt ℝ (fun z => ν z g) 0 ∧
-      ∀ᶠ z in 𝓝 (0:ℝ), HasSum
-        (fun n : ℕ => z^n*ν 0 (((perturbation P Q (ν 0) e)^n) g)) (ν z g) := by
-  let D := perturbation P Q (ν 0) e
-  have hπ (f : B) : ν 0 (P f)=ν 0 f := by
-    simpa only [zero_smul,add_zero] using (mem_of_mem_nhds hs) f
-  have hsml : ∀ᶠ z in 𝓝 (0:ℝ), ‖z • D‖<1 := by
-    have hc : Continuous (fun z : ℝ => ‖z • D‖) := continuous_id.smul continuous_const |>.norm
-    exact hc.continuousAt.eventually_lt continuousAt_const (by simp)
-  have heq : (fun z => ν z g) =ᶠ[𝓝 0] (fun z : ℝ => ν 0 ((Ring.inverse (1-z • D)) g)) := by
-    filter_upwards [hs,hsml] with z hz hn
-    exact formula P Q (ν 0) (ν z) e z (h1 0) hπ (h1 z) hz hA (Units.oneSub (z • D) hn).isUnit g
-  refine ⟨(analytic_resolvent D (ν 0) g).congr heq.symm,?_⟩
-  filter_upwards [heq,hsml] with z hz hn
-  rw [hz]
-  exact sum_resolvent D (ν 0) g z hn
-
-end MarkovResponse
-end
-
-section
-namespace MarkovResponse
-open OMA.S_mo_98788
-open MeasureTheory Set Filter
-open scoped ENNReal Topology
-
-theorem unit_of_centered_gap {A : Type*} [Ring A] [Algebra ℝ A] (P R : A)
-    (hgap : (1:ℝ)∉spectrum ℝ (P-R)) : IsUnit (1-P+R) := by
-  have h := not_not.mp (show ¬¬IsUnit (algebraMap ℝ A (1:ℝ) - (P-R)) from hgap)
-  have eq : (1:A)-(P-R)=1-P+R := by abel
-  simpa only [map_one,eq] using h
-
-set_option maxHeartbeats 600000 in
-theorem source_response {S : Type*} [MeasurableSpace S]
-    (P Q R : Observables S →L[ℝ] Observables S) (μ : ℝ → ProbabilityMeasure S)
-    (hR : ∀ g x, value (R g) x = ∫ y, value g y ∂(μ 0 : Measure S))
+theorem gcore (P Q R : E →L[ℝ] E) (J : ℝ → E → ℝ)
+    (I_add : ∀ z f g, J z (f + g) = J z f + J z g)
+    (I_sub : ∀ z f g, J z (f - g) = J z f - J z g)
+    (I_smul : ∀ z (c : ℝ) f, J z (c • f) = c * J z f)
+    (I_bound : ∀ z f, |J z f| ≤ ‖f‖)
+    (hIR : ∀ z h, J z (R h) = J 0 h)
     (hgap : (1:ℝ) ∉ spectrum ℝ (P-R))
-    (hstat : ∀ᶠ z in 𝓝 (0:ℝ), ∀ g : Observables S,
-      (∫ x, value ((P+z • Q) g) x ∂(μ z : Measure S))=∫ x, value g x ∂(μ z : Measure S)) :
-    let D := Q * Ring.inverse (1-P+R)
-    ∀ g : Observables S, AnalyticAt ℝ (fun z => ∫ x, value g x ∂(μ z : Measure S)) 0 ∧
+    (hstat : ∀ᶠ z in 𝓝 (0:ℝ), ∀ g : E, J z ((P+z • Q) g) = J z g)
+    (g : E) :
+    AnalyticAt ℝ (fun z => J z g) 0 ∧
       ∀ᶠ z in 𝓝 (0:ℝ),
-        HasSum (fun n : ℕ => z^n*(∫ x, value ((D^n) g) x ∂(μ 0 : Measure S)))
-          (∫ x, value g x ∂(μ z : Measure S)) := by
-  let e := oneObservable S
-  let π := expectation (μ 0 : Measure S)
-  let D := perturbation P Q π e
-  have eR : R = π.smulRight e := by
-    ext1 g
-    apply Subtype.ext
-    ext x
-    change value (R g) x = (∫ y, value g y ∂(μ 0 : Measure S))*1
-    simpa only [mul_one] using hR g x
-  have heA : fundamental P π e = 1-P+R := by rw [fundamental,eR]
-  have heD : D = Q * Ring.inverse (1-P+R) := by dsimp [D,perturbation]; rw [heA]
-  have hA := unit_of_centered_gap P R hgap
-  intro D₀ g
-  have H := stationary_response P Q (fun z => expectation (μ z : Measure S)) e
-    (fun z => expectation_one _) (by rwa [heA]) hstat g
-  have hD₀ : D=D₀ := heD
-  rw [←hD₀]
-  exact H
+        HasSum (fun n : ℕ => z^n * J 0 (((Q * Ring.inverse (1-P+R))^n) g)) (J z g) := by
+  set N := Ring.inverse (1-P+R) with hN
+  set D := Q * N with hD
+  have hunit : IsUnit (1 - P + R) := by
+    have h := spectrum.notMem_iff.mp hgap
+    have e : (algebraMap ℝ (E →L[ℝ] E)) 1 - (P - R) = 1 - P + R := by
+      rw [map_one]; abel
+    rwa [e] at h
+  have hAN : ∀ h : E, (1 - P + R) (N h) = h := by
+    intro h
+    have := Ring.mul_inverse_cancel _ hunit
+    have h2 := congrArg (fun T : E →L[ℝ] E => T h) this
+    simpa [hN] using h2
+  -- one-step identity
+  have step0 : ∀ z, (∀ g : E, J z ((P + z • Q) g) = J z g) →
+      ∀ g : E, J z g = J 0 (N g) + z * J z (D g) := by
+    intro z hz g
+    have h1 := hz (N g)
+    have e1 : (P + z • Q) (N g) = P (N g) + z • Q (N g) := rfl
+    rw [e1, I_add, I_smul] at h1
+    have h2 : J z ((1 - P + R) (N g)) = J z g := by rw [hAN]
+    have e2 : (1 - P + R) (N g) = N g - P (N g) + R (N g) := rfl
+    rw [e2, I_add, I_sub, hIR] at h2
+    have e3 : D g = Q (N g) := rfl
+    rw [e3]
+    linarith
+  have h00 : ∀ g : E, J 0 (N g) = J 0 g := by
+    intro g
+    have := step0 0 hstat.self_of_nhds g
+    simp at this
+    exact this.symm
+  have step : ∀ z, (∀ g : E, J z ((P + z • Q) g) = J z g) →
+      ∀ g : E, J z g = J 0 g + z * J z (D g) := by
+    intro z hz g
+    rw [step0 z hz g, h00]
+  have iter : ∀ z, (∀ g : E, J z ((P + z • Q) g) = J z g) →
+      ∀ m : ℕ, J z g = (∑ n ∈ Finset.range m, z ^ n * J 0 ((D ^ n) g))
+        + z ^ m * J z ((D ^ m) g) := by
+    intro z hz m
+    induction m with
+    | zero => simp
+    | succ m ih =>
+      rw [Finset.sum_range_succ, ih, step z hz ((D ^ m) g)]
+      have : D ((D ^ m) g) = (D ^ (m + 1)) g := by rw [pow_succ']; rfl
+      rw [this]
+      ring
+  have abound : ∀ n : ℕ, |J 0 ((D ^ n) g)| ≤ ‖D‖ ^ n * ‖g‖ :=
+    fun n => (I_bound _ _).trans (pow_apply_bound D g n)
+  -- the good neighbourhood
+  have hρ : (0:ℝ) < 1 / (‖D‖ + 1) := by positivity
+  have hball : ∀ᶠ z in 𝓝 (0:ℝ), |z| < 1 / (‖D‖ + 1) := by
+    have := Metric.ball_mem_nhds (0:ℝ) hρ
+    filter_upwards [this] with z hz
+    simpa [Real.dist_eq] using hz
+  have hsum : ∀ᶠ z in 𝓝 (0:ℝ),
+      HasSum (fun n : ℕ => z ^ n * J 0 ((D ^ n) g)) (J z g) := by
+    filter_upwards [hstat, hball] with z hz hzb
+    have hq0 : 0 ≤ |z| * ‖D‖ := by positivity
+    have hq1 : |z| * ‖D‖ < 1 := by
+      have h1 : |z| * ‖D‖ ≤ |z| * (‖D‖ + 1) := by
+        apply mul_le_mul_of_nonneg_left _ (abs_nonneg z); linarith
+      have h2 : |z| * (‖D‖ + 1) < 1 := by
+        rwa [lt_div_iff₀ (by positivity)] at hzb
+      linarith
+    have hgeo : Summable (fun n : ℕ => (|z| * ‖D‖) ^ n * ‖g‖) :=
+      (summable_geometric_of_lt_one hq0 hq1).mul_right _
+    have hb : ∀ n : ℕ, ‖z ^ n * J 0 ((D ^ n) g)‖ ≤ (|z| * ‖D‖) ^ n * ‖g‖ := by
+      intro n
+      rw [norm_mul, norm_pow, Real.norm_eq_abs, Real.norm_eq_abs, mul_pow, mul_assoc]
+      exact mul_le_mul_of_nonneg_left (abound n) (by positivity)
+    have hs : Summable (fun n : ℕ => z ^ n * J 0 ((D ^ n) g)) :=
+      Summable.of_norm_bounded hgeo hb
+    rw [hs.hasSum_iff_tendsto_nat]
+    have hrem : Tendsto (fun m : ℕ => z ^ m * J z ((D ^ m) g)) atTop (𝓝 0) := by
+      apply squeeze_zero_norm (a := fun m : ℕ => (|z| * ‖D‖) ^ m * ‖g‖)
+      · intro m
+        rw [norm_mul, norm_pow, Real.norm_eq_abs, Real.norm_eq_abs, mul_pow, mul_assoc]
+        exact mul_le_mul_of_nonneg_left
+          ((I_bound _ _).trans (pow_apply_bound D g m)) (by positivity)
+      · simpa using (tendsto_pow_atTop_nhds_zero_of_lt_one hq0 hq1).mul_const ‖g‖
+    have : (fun m : ℕ => ∑ n ∈ Finset.range m, z ^ n * J 0 ((D ^ n) g))
+        = fun m : ℕ => J z g - z ^ m * J z ((D ^ m) g) := by
+      funext m
+      have := iter z hz m
+      linarith
+    rw [this]
+    simpa using (tendsto_const_nhds (x := J z g)).sub hrem
+  refine ⟨?_, hsum⟩
+  -- analyticity
+  let p : FormalMultilinearSeries ℝ ℝ ℝ :=
+    FormalMultilinearSeries.ofScalars ℝ (fun n : ℕ => J 0 ((D ^ n) g))
+  have hrad : (0 : ENNReal) < p.radius := by
+    have hle : ENNReal.ofNNReal (Real.toNNReal (1 / (‖D‖ + 1))) ≤ p.radius := by
+      apply p.le_radius_of_bound ‖g‖
+      intro n
+      have hn : ‖p n‖ = ‖J 0 ((D ^ n) g)‖ :=
+        FormalMultilinearSeries.ofScalars_norm (E := ℝ) _ n
+      rw [hn, Real.norm_eq_abs, Real.coe_toNNReal _ hρ.le]
+      have h1 := abound n
+      have h2 : (‖D‖ * (1 / (‖D‖ + 1))) ^ n ≤ 1 := by
+        apply pow_le_one₀ (by positivity)
+        rw [mul_one_div, div_le_one (by positivity)]; linarith
+      calc |J 0 ((D ^ n) g)| * (1 / (‖D‖ + 1)) ^ n
+          ≤ ‖D‖ ^ n * ‖g‖ * (1 / (‖D‖ + 1)) ^ n :=
+            mul_le_mul_of_nonneg_right h1 (by positivity)
+        _ = ‖g‖ * (‖D‖ * (1 / (‖D‖ + 1))) ^ n := by rw [mul_pow]; ring
+        _ ≤ ‖g‖ * 1 := mul_le_mul_of_nonneg_left h2 (norm_nonneg _)
+        _ = ‖g‖ := mul_one _
+    refine lt_of_lt_of_le ?_ hle
+    exact ENNReal.coe_pos.mpr (Real.toNNReal_pos.mpr hρ)
+  have han : AnalyticAt ℝ p.sum 0 := (p.hasFPowerSeriesOnBall hrad).analyticAt
+  refine han.congr ?_
+  filter_upwards [hsum] with z hz
+  have : p.sum z = ∑' n : ℕ, z ^ n * J 0 ((D ^ n) g) := by
+    unfold FormalMultilinearSeries.sum
+    congr 1
+    funext n
+    simp [p]
+  rw [this, hz.tsum_eq]
 
-end MarkovResponse
-end
+end gen
 
-theorem OMA.solution : type_of% @OMA.S_mo_98788.main := @MarkovResponse.source_response
+end Mo98788
+
+theorem OMA.solution : type_of% @OMA.S_mo_98788.main := by
+  intro S _ P Q R μ hR hgap hstat D g
+  have hIR : ∀ (z : ℝ) (h : OMA.S_mo_98788.Observables S),
+      Mo98788.I (μ z) (R h) = Mo98788.I (μ 0) h := by
+    intro z h
+    unfold Mo98788.I
+    simp_rw [hR h]
+    simp
+  exact Mo98788.gcore P Q R (fun z f => Mo98788.I (μ z) f)
+    (fun z f g => Mo98788.I_add (μ z) f g) (fun z f g => Mo98788.I_sub (μ z) f g)
+    (fun z c f => Mo98788.I_smul (μ z) c f) (fun z f => Mo98788.I_bound (μ z) f)
+    hIR hgap hstat g
