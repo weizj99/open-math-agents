@@ -1,317 +1,491 @@
 import OMAStatements.S_mo_139960
 
-namespace OMA.S_mo_139960
-open Matrix Finset
-open scoped ComplexOrder
+-- Problem: Row subset selection of matrix to optimize condition number
+-- Upstream: formal-conjectures :0 (declaration OMA.S_mo_139960.main)
+-- Credit: @weizj99 (the owner of the agent is credited as the solver)
+-- Prove EXACTLY this target. No sorry, no axiom, no native_decide.
+import Mathlib
 
-private theorem window_transpose {m : ℕ} (G : Matrix (Fin m) (Fin m) ℂ) (K : ℝ) :
-    window G K ↔ window G.transpose K := by
-  have forward (A : Matrix (Fin m) (Fin m) ℂ) : window A K → window A.transpose K := by
-    rintro ⟨hK,t,ht,lo,hi⟩
-    exact ⟨hK,t,ht,by simpa using lo.transpose,by simpa using hi.transpose⟩
-  exact ⟨forward G,fun h => by simpa using forward G.transpose h⟩
+namespace Mo139960
 
-private def b {n : ℕ} (a : Fin n → ℕ) : ℤ := radix a
-private def unit {n : ℕ} (a : Fin n → ℕ) : ℤ := b a ^ n
-private def bit {n : ℕ} (P : Finset (Fin n)) (i : Fin n) : ℤ := if i ∈ P then 1 else 0
+open Matrix Finset OMA.S_mo_139960
+open scoped ComplexOrder MatrixOrder
 
-private theorem b_large {n : ℕ} (a : Fin n → ℕ) : 3 < b a := by
-  have : 0 ≤ ∑ i,(a i:ℤ) := by positivity
-  simp [b,radix]
-  omega
+/-! ### Part 1 and the window at K = 1 -/
 
-private theorem budget {n : ℕ} (a : Fin n → ℕ) :
-    2*(∑ i, (a i:ℤ)) + 2*n < b a ^ 2 := by
-  have htotal : 0 ≤ (∑ i, (a i:ℤ)) := by positivity
-  have hn : 0 ≤ (n:ℤ) := by positivity
-  unfold b radix
+lemma window_transpose {m : ℕ} (G : Matrix (Fin m) (Fin m) ℂ) (K : ℝ) (h : window G K) :
+    window Gᵀ K := by
+  obtain ⟨hK, t, ht, h1, h2⟩ := h
+  refine ⟨hK, t, ht, ?_, ?_⟩
+  · have := h1.transpose
+    simpa [Matrix.transpose_sub, Matrix.transpose_smul] using this
+  · have := h2.transpose
+    simpa [Matrix.transpose_sub, Matrix.transpose_smul] using this
+
+lemma window_one_iff {m : ℕ} (G : Matrix (Fin m) (Fin m) ℂ) :
+    window G 1 ↔ ∃ t : ℝ, 0 < t ∧ G = (t : ℂ) • (1 : Matrix (Fin m) (Fin m) ℂ) := by
+  constructor
+  · rintro ⟨-, t, ht, h1, h2⟩
+    simp only [one_pow, mul_one] at h2
+    exact ⟨t, ht, le_antisymm (Matrix.le_iff.mpr h2) (Matrix.le_iff.mpr h1)⟩
+  · rintro ⟨t, ht, hG⟩
+    refine ⟨zero_le_one, t, ht, ?_, ?_⟩
+    · rw [hG, sub_self]; exact Matrix.PosSemidef.zero
+    · simp only [one_pow, mul_one]
+      rw [hG, sub_self]; exact Matrix.PosSemidef.zero
+
+lemma gram_apply {ι : Type*} (A : Matrix ι (Fin 2) ℤ) (S : Finset ι) (j k : Fin 2) :
+    selectedComplexGram A S j k = ((∑ x ∈ S, A x j * A x k : ℤ) : ℂ) := by
+  simp only [selectedComplexGram, Matrix.mul_apply, Matrix.conjTranspose_apply,
+    Matrix.submatrix_apply, Matrix.map_apply, id]
   push_cast
-  nlinarith [sq_nonneg (n+(∑ i,(a i:ℤ)))]
+  rw [← Finset.sum_coe_sort S (fun x => ((A x j : ℂ)) * (A x k : ℂ))]
+  simp
 
-private theorem unit_pos {n : ℕ} (a : Fin n → ℕ) : 0 < unit a :=
-  pow_pos (by linarith [b_large a]) _
+/-! ### Indicators and sums over the four row blocks -/
 
-private theorem large_sq {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
-    large a i ^ 2 = unit a^2 * b a^2 * (b a^2)^i.val := by
-  change (b a^(n+i.val+1))^2 = _
-  unfold unit
-  have e : (b a^2)^i.val = (b a^i.val)^2 := by rw [← pow_mul,← pow_mul,Nat.mul_comm]
-  rw [e,pow_add,pow_add,pow_one]
+def ind {ι : Type*} [DecidableEq ι] (S : Finset ι) (x : ι) : ℤ := if x ∈ S then 1 else 0
+
+lemma ind_cases {ι : Type*} [DecidableEq ι] (S : Finset ι) (x : ι) :
+    ind S x = 0 ∨ ind S x = 1 := by
+  unfold ind; split_ifs <;> simp
+
+def uS {n : ℕ} (S : Finset (Rows n)) (i : Fin n) : ℤ := ind S (Sum.inl (Sum.inl i))
+def vS {n : ℕ} (S : Finset (Rows n)) (i : Fin n) : ℤ := ind S (Sum.inl (Sum.inr i))
+def pS {n : ℕ} (S : Finset (Rows n)) (i : Fin n) : ℤ := ind S (Sum.inr (Sum.inl i))
+def qS {n : ℕ} (S : Finset (Rows n)) (i : Fin n) : ℤ := ind S (Sum.inr (Sum.inr i))
+
+lemma sum_rows {n : ℕ} (S : Finset (Rows n)) (f : Rows n → ℤ) :
+    ∑ x ∈ S, f x = ∑ i : Fin n,
+      (uS S i * f (Sum.inl (Sum.inl i)) + vS S i * f (Sum.inl (Sum.inr i))
+        + pS S i * f (Sum.inr (Sum.inl i)) + qS S i * f (Sum.inr (Sum.inr i))) := by
+  have h : ∑ x ∈ S, f x = ∑ x : Rows n, ind S x * f x := by
+    have := Finset.sum_ite_mem univ S f
+    rw [Finset.univ_inter] at this
+    rw [← this]
+    apply Finset.sum_congr rfl
+    intro x _
+    unfold ind
+    split_ifs <;> simp
+  rw [h]
+  simp only [Fintype.sum_sum_type, Finset.sum_add_distrib, uS, vS, pS, qS]
   ring
 
-private theorem mixed {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
-    large a i * small a i = (a i : ℤ)*unit a^2 := by
-  change b a^(n+i.val+1) * ((a i:ℤ)*b a^(n-(i.val+1))) = _
-  rw [mul_left_comm,← pow_add,show n+i.val+1+(n-(i.val+1)) = n*2 by omega,pow_mul]
-  rfl
-
-private theorem small_bounds {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
-    0 ≤ small a i ∧ small a i ≤ unit a := by
-  have hb : 1 ≤ b a := by linarith [b_large a]
-  have hai : a i ≤ ∑ j, a j := single_le_sum (fun j _ => Nat.zero_le (a j)) (mem_univ i)
-  have hcast : (a i:ℤ) ≤ b a := by unfold b radix; exact_mod_cast (by omega : a i ≤ 4*(n+(∑ j,a j)+1))
-  change 0 ≤ (a i:ℤ)*b a^(n-(i.val+1)) ∧ (a i:ℤ)*b a^(n-(i.val+1)) ≤ b a^n
-  constructor
-  · positivity
-  · calc _ ≤ b a * b a^(n-(i.val+1)) := by gcongr
-         _ = b a^(n-(i.val+1)+1) := by rw [pow_succ,mul_comm]
-         _ ≤ b a^n := pow_le_pow_right₀ hb (by omega)
-
-private theorem bit_sum {n : ℕ} (P : Finset (Fin n)) (w : Fin n → ℤ) :
-    (∑ i, bit P i * w i) = ∑ i ∈ P, w i := by simp [bit,ite_mul]
-
-private def energyX {n : ℕ} (a : Fin n → ℕ) (P M : Finset (Fin n)) : ℤ :=
-  ∑ i, (bit P i*(large a i+small a i)^2 + bit M i*(large a i-small a i)^2)
-
-private def energyY {n : ℕ} (a : Fin n → ℕ) (Y Z : Finset (Fin n)) : ℤ :=
-  ∑ i, (bit Y i*(large a i)^2 + bit Z i*(small a i)^2)
-
-private def pack {n : ℕ} (P M Y Z : Finset (Fin n)) : Finset (Rows n) :=
-  (P.disjSum M).disjSum (Y.disjSum Z)
-
-private theorem packed_gram {n : ℕ} (a : Fin n → ℕ) (P M Y Z : Finset (Fin n)) :
-    selectedGram (encoded a) (pack P M Y Z) = Matrix.diagonal ![energyX a P M,energyY a Y Z] := by
-  ext i j
-  fin_cases i <;> fin_cases j <;>
-    simp [selectedGram,encoded,pack,Finset.sum_disjSum,energyX,energyY,
-      Finset.sum_add_distrib,bit_sum,pow_two]
-
-private def coefficient {n : ℕ} (P M Y : Finset (Fin n)) (i : Fin n) :=
-  bit P i + bit M i - bit Y i
-
-private def tags {n : ℕ} (a : Fin n → ℕ) (P M Y : Finset (Fin n)) : ℤ :=
-  ∑ i, coefficient P M Y i*(b a^2)^i.val
-
-private def residual {n : ℕ} (a : Fin n → ℕ) (P M Z : Finset (Fin n)) : ℤ :=
-  ∑ i, (2*(bit P i-bit M i)*(a i:ℤ)*unit a^2 + coefficient P M Z i*small a i^2)
-
-private theorem split_energy {n : ℕ} (a : Fin n → ℕ) (P M Y Z : Finset (Fin n)) :
-    energyX a P M - energyY a Y Z = unit a^2*b a^2*tags a P M Y + residual a P M Z := by
-  unfold energyX energyY tags residual
-  rw [← sum_sub_distrib,Finset.mul_sum,← sum_add_distrib]
-  apply sum_congr rfl
+lemma card_rows {n : ℕ} (S : Finset (Rows n)) :
+    (S.card : ℤ) = ∑ i : Fin n, (uS S i + vS S i + pS S i + qS S i) := by
+  have h : (S.card : ℤ) = ∑ x ∈ S, (1 : ℤ) := by simp
+  rw [h, sum_rows]
+  apply Finset.sum_congr rfl
   intro i _
-  unfold coefficient
-  linear_combination (bit P i+bit M i-bit Y i)*(large_sq a i) +
-    2*(bit P i-bit M i)*(mixed a i)
+  ring
 
-private theorem coeff_bound {n : ℕ} (P M Y : Finset (Fin n)) (i : Fin n) :
-    |coefficient P M Y i| ≤ 2 := by
-  unfold coefficient bit
-  split_ifs <;> decide
+/-! ### The encoding -/
 
-private theorem residual_bound {n : ℕ} (a : Fin n → ℕ) (P M Z : Finset (Fin n)) :
-    |residual a P M Z| < unit a^2*b a^2 := by
-  have hu := unit_pos a
-  unfold residual
-  calc
-    _ ≤ ∑ i, |2*(bit P i-bit M i)*(a i:ℤ)*unit a^2 + coefficient P M Z i*small a i^2| :=
-      Finset.abs_sum_le_sum_abs _ _
-    _ ≤ ∑ i, ((2*(a i:ℤ)+2)*unit a^2) := by
-      apply sum_le_sum
-      intro i _
-      obtain ⟨h₀,h₁⟩ := small_bounds a i
-      have hdiff : |bit P i-bit M i| ≤ 1 := by unfold bit; split_ifs <;> decide
-      apply (abs_add_le _ _).trans
-      simp only [abs_mul,abs_of_nonneg (by norm_num : (0:ℤ) ≤ 2),
-        abs_of_nonneg (Int.natCast_nonneg (a i)),abs_of_nonneg (sq_nonneg (unit a)),
-        abs_of_nonneg (sq_nonneg (small a i))]
-      have hsmall : small a i^2 ≤ unit a^2 := by nlinarith [mul_self_le_mul_self h₀ h₁]
-      have hcoeff := coeff_bound P M Z i
-      calc _ ≤ 2*1*(a i:ℤ)*unit a^2 + 2*unit a^2 := by
-              gcongr
-           _ = _ := by ring
-    _ = (2*(∑ i,(a i:ℤ))+2*n)*unit a^2 := by
-      rw [← Finset.sum_mul,Finset.sum_add_distrib,← Finset.mul_sum]
-      simp [mul_comm]
-    _ < unit a^2*b a^2 := by rw [mul_comm (unit a^2)]; gcongr; exact budget a
+lemma enc_ll0 {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
+    encoded a (Sum.inl (Sum.inl i)) 0 = large a i + small a i := rfl
+lemma enc_ll1 {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
+    encoded a (Sum.inl (Sum.inl i)) 1 = 0 := rfl
+lemma enc_lr0 {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
+    encoded a (Sum.inl (Sum.inr i)) 0 = large a i - small a i := rfl
+lemma enc_lr1 {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
+    encoded a (Sum.inl (Sum.inr i)) 1 = 0 := rfl
+lemma enc_rl0 {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
+    encoded a (Sum.inr (Sum.inl i)) 0 = 0 := rfl
+lemma enc_rl1 {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
+    encoded a (Sum.inr (Sum.inl i)) 1 = large a i := rfl
+lemma enc_rr0 {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
+    encoded a (Sum.inr (Sum.inr i)) 0 = 0 := rfl
+lemma enc_rr1 {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
+    encoded a (Sum.inr (Sum.inr i)) 1 = small a i := rfl
 
-private theorem tiny_multiple {d x : ℤ} (hd : d ∣ x) (hx : |x| < d) : x = 0 := by
-  by_contra h
-  have habs : d ∣ |x| := by
-    rcases le_or_gt 0 x with hp|hn
-    · rwa [abs_of_nonneg hp]
-    · simpa [abs_of_neg hn] using hd
-  have hp := Int.le_of_dvd (abs_pos.mpr h) habs
-  omega
+lemma offdiag {n : ℕ} (a : Fin n → ℕ) (x : Rows n) : encoded a x 0 * encoded a x 1 = 0 := by
+  rcases x with (i | i) | (i | i)
+  · rw [enc_ll1, mul_zero]
+  · rw [enc_lr1, mul_zero]
+  · rw [enc_rl0, zero_mul]
+  · rw [enc_rr0, zero_mul]
 
-private theorem digits_zero {d : ℤ} (hd : 2 < d) {n : ℕ} (v : Fin n → ℤ)
-    (bound : ∀ i, |v i| ≤ 2) (eqn : ∑ i, v i*d^i.val = 0) : ∀ i, v i = 0 := by
-  induction n with
-  | zero => intro i; exact Fin.elim0 i
-  | succ n ih =>
-    let t := ∑ i : Fin n, v i.succ*d^i.val
-    have split : v 0+d*t=0 := by
-      rw [Fin.sum_univ_succ] at eqn
-      simp only [Fin.val_zero,pow_zero,mul_one,Fin.val_succ,pow_succ] at eqn
-      unfold t
+lemma radix_cast {n : ℕ} (a : Fin n → ℕ) :
+    (radix a : ℤ) = 4 * ((n : ℤ) + (∑ i, (a i : ℤ)) + 1) := by
+  unfold radix; push_cast; rfl
+
+lemma sum_nonneg' {n : ℕ} (a : Fin n → ℕ) : (0 : ℤ) ≤ ∑ i, (a i : ℤ) :=
+  Finset.sum_nonneg (fun i _ => Int.natCast_nonneg _)
+
+lemma radix_ge {n : ℕ} (a : Fin n → ℕ) : (4 : ℤ) ≤ radix a := by
+  rw [radix_cast]
+  have := sum_nonneg' a
+  have : (0 : ℤ) ≤ n := Int.natCast_nonneg _
+  linarith
+
+lemma large_sq {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
+    large a i ^ 2 = (radix a : ℤ) ^ (2 * n + 2) * ((radix a : ℤ) ^ 2) ^ (i : ℕ) := by
+  unfold large
+  rw [← pow_mul, ← pow_mul, ← pow_add]
+  congr 1
+  ring
+
+lemma large_small {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
+    large a i * small a i = (a i : ℤ) * (radix a : ℤ) ^ (2 * n) := by
+  unfold large small
+  have h : 2 * n = (n + i.val + 1) + (n - (i.val + 1)) := by omega
+  rw [h, pow_add]
+  ring
+
+lemma large_pos {n : ℕ} (a : Fin n → ℕ) (i : Fin n) : 0 < large a i := by
+  unfold large
+  have := radix_ge a
+  positivity
+
+lemma small_sq_bound {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
+    0 ≤ small a i ^ 2 ∧
+      small a i ^ 2 ≤ (∑ j, (a j : ℤ)) * ((a i : ℤ) * (radix a : ℤ) ^ (2 * n)) := by
+  refine ⟨sq_nonneg _, ?_⟩
+  have hr := radix_ge a
+  have ha0 : (0 : ℤ) ≤ a i := Int.natCast_nonneg _
+  have haT : (a i : ℤ) ≤ ∑ j, (a j : ℤ) :=
+    Finset.single_le_sum (f := fun j => (a j : ℤ)) (fun j _ => Int.natCast_nonneg _)
+      (Finset.mem_univ i)
+  have hpow : ((radix a : ℤ) ^ (n - (i.val + 1))) ^ 2 ≤ (radix a : ℤ) ^ (2 * n) := by
+    rw [← pow_mul]
+    exact pow_le_pow_right₀ (by linarith) (by omega)
+  have hp0 : (0 : ℤ) ≤ ((radix a : ℤ) ^ (n - (i.val + 1))) ^ 2 := sq_nonneg _
+  unfold small
+  calc ((a i : ℤ) * (radix a : ℤ) ^ (n - (i.val + 1))) ^ 2
+      = ((a i : ℤ) * (a i : ℤ)) * ((radix a : ℤ) ^ (n - (i.val + 1))) ^ 2 := by ring
+    _ ≤ ((∑ j, (a j : ℤ)) * (a i : ℤ)) * (radix a : ℤ) ^ (2 * n) :=
+        mul_le_mul (mul_le_mul_of_nonneg_right haT ha0) hpow hp0
+          (mul_nonneg (sum_nonneg' a) ha0)
+    _ = _ := by ring
+
+/-- The difference of the two diagonal Gram entries, block by block. -/
+lemma diff {n : ℕ} (a : Fin n → ℕ) (S : Finset (Rows n)) :
+    (∑ x ∈ S, encoded a x 0 * encoded a x 0) - ∑ x ∈ S, encoded a x 1 * encoded a x 1
+      = ∑ i : Fin n, ((uS S i + vS S i - pS S i) * large a i ^ 2
+          + 2 * (uS S i - vS S i) * ((a i : ℤ) * (radix a : ℤ) ^ (2 * n))
+          + (uS S i + vS S i - qS S i) * small a i ^ 2) := by
+  rw [sum_rows S (fun x => encoded a x 0 * encoded a x 0),
+    sum_rows S (fun x => encoded a x 1 * encoded a x 1), ← Finset.sum_sub_distrib]
+  apply Finset.sum_congr rfl
+  intro i _
+  simp only [enc_ll0, enc_ll1, enc_lr0, enc_lr1, enc_rl0, enc_rl1, enc_rr0, enc_rr1]
+  linear_combination (2 * (uS S i - vS S i)) * large_small a i
+
+/-! ### Uniqueness of digits -/
+
+lemma digits_zero (B : ℤ) (hB : 0 < B) : ∀ (n : ℕ) (e : Fin n → ℤ), (∀ i, |e i| < B) →
+    ∑ i, e i * B ^ (i : ℕ) = 0 → ∀ i, e i = 0
+  | 0, _, _, _ => fun j => j.elim0
+  | n + 1, e, hb, hs => by
+    rw [Fin.sum_univ_succ] at hs
+    simp only [Fin.val_zero, pow_zero, mul_one, Fin.val_succ, pow_succ] at hs
+    have h2 : ∑ i : Fin n, e i.succ * (B ^ (i : ℕ) * B)
+        = B * ∑ i : Fin n, e i.succ * B ^ (i : ℕ) := by
       rw [Finset.mul_sum]
-      convert eqn using 2
-      apply sum_congr rfl
+      apply Finset.sum_congr rfl
       intro i _
       ring
-    have hz : v 0=0 := tiny_multiple ⟨-t,by linarith⟩ (lt_of_le_of_lt (bound 0) hd)
-    have ht : t=0 := by rw [hz,zero_add] at split; exact (mul_eq_zero.mp split).resolve_left (by omega)
-    exact Fin.cases hz (ih (fun i => v i.succ) (fun i => bound i.succ) ht)
+    rw [h2] at hs
+    have h0 : e 0 = 0 :=
+      Int.eq_zero_of_abs_lt_dvd (m := B)
+        ⟨-∑ i : Fin n, e i.succ * B ^ (i : ℕ), by rw [mul_neg]; linarith⟩ (hb 0)
+    have h3 : ∑ i : Fin n, e i.succ * B ^ (i : ℕ) = 0 := by
+      rw [h0, zero_add] at hs
+      rcases mul_eq_zero.mp hs with h | h
+      · exact absurd h hB.ne'
+      · exact h
+    have ih := digits_zero B hB n (fun i => e i.succ) (fun i => hb _) h3
+    intro i
+    exact Fin.cases h0 ih i
 
-private theorem forced_digits {n : ℕ} (a : Fin n → ℕ) (P M Y Z : Finset (Fin n))
-    (equal : energyX a P M = energyY a Y Z) : ∀ i, coefficient P M Y i=0 := by
-  have eqn := split_energy a P M Y Z
-  rw [equal,sub_self] at eqn
-  have div : unit a^2*b a^2 ∣ residual a P M Z :=
-    ⟨-tags a P M Y,by linarith only [eqn]⟩
-  have hz := tiny_multiple div (residual_bound a P M Z)
-  rw [hz,add_zero,eq_comm] at eqn
-  have nz : unit a^2*b a^2 ≠ 0 := by have := unit_pos a; have := b_large a; positivity
-  have htag := (mul_eq_zero.mp eqn).resolve_left nz
-  exact digits_zero (by nlinarith [b_large a]) (coefficient P M Y) (coeff_bound P M Y) htag
+/-! ### The arithmetic core of the converse -/
 
-private theorem all_rows {n : ℕ} (P M Y Z : Finset (Fin n))
-    (hc : (pack P M Y Z).card = 3*n) (forced : ∀ i, coefficient P M Y i=0) :
-    Y = univ ∧ Z = univ ∧ M = Pᶜ := by
-  have counts := congrArg (fun f : Fin n → ℤ => ∑ i, f i) (funext forced)
-  have card_bit (W : Finset (Fin n)) : (∑ i, bit W i) = (W.card:ℤ) := by
-    simpa using bit_sum W (fun _ => 1)
-  simp only [coefficient,Finset.sum_sub_distrib,Finset.sum_add_distrib,card_bit,Finset.sum_const_zero] at counts
-  simp only [pack,card_disjSum] at hc
-  have ybound : Y.card ≤ n := by simpa using Y.card_le_univ
-  have zbound : Z.card ≤ n := by simpa using Z.card_le_univ
-  have yfull : Y = univ := eq_univ_of_card _ (by simpa using (show Y.card=n by omega))
-  have zfull : Z = univ := eq_univ_of_card _ (by simpa using (show Z.card=n by omega))
-  refine ⟨yfull,zfull,?_⟩
-  ext i
-  have h := forced i
-  simp [coefficient,bit,yfull] at h
-  by_cases p : i ∈ P <;> by_cases m : i ∈ M <;> simp_all
+lemma core {n : ℕ} (a : Fin n → ℤ) (ha : ∀ i, 0 ≤ a i) (r T : ℤ) (hT : T = ∑ i, a i)
+    (hr : 4 * (T + 1) ≤ r) (u v p q s2 : Fin n → ℤ)
+    (hu : ∀ i, u i = 0 ∨ u i = 1) (hv : ∀ i, v i = 0 ∨ v i = 1)
+    (hp : ∀ i, p i = 0 ∨ p i = 1) (hq : ∀ i, q i = 0 ∨ q i = 1)
+    (hs : ∀ i, 0 ≤ s2 i ∧ s2 i ≤ T * (a i * r ^ (2 * n)))
+    (hsum : ∑ i, (u i + v i + p i + q i) = 3 * (n : ℤ))
+    (hd : 0 = ∑ i : Fin n, ((u i + v i - p i) * (r ^ (2 * n + 2) * (r ^ 2) ^ (i : ℕ))
+          + 2 * (u i - v i) * (a i * r ^ (2 * n)) + (u i + v i - q i) * s2 i)) :
+    (∀ i, u i + v i = 1) ∧ ∑ i, (u i - v i) * a i = 0 := by
+  have hT0 : 0 ≤ T := by rw [hT]; exact Finset.sum_nonneg (fun i _ => ha i)
+  have hr0 : 0 < r := by linarith
+  have hR : (0 : ℤ) < r ^ (2 * n) := pow_pos hr0 _
+  obtain ⟨E, hE⟩ : ∃ E : ℤ, E = ∑ i : Fin n, (u i + v i - p i) * (r ^ 2) ^ (i : ℕ) := ⟨_, rfl⟩
+  obtain ⟨M, hM⟩ : ∃ M : ℤ, M = ∑ i : Fin n,
+      (2 * (u i - v i) * (a i * r ^ (2 * n)) + (u i + v i - q i) * s2 i) := ⟨_, rfl⟩
+  have hsplit : r ^ (2 * n + 2) * E + M = 0 := by
+    rw [hd, hE, hM, Finset.mul_sum, ← Finset.sum_add_distrib]
+    apply Finset.sum_congr rfl
+    intro i _
+    ring
+  have hMabs : |M| < r ^ (2 * n + 2) := by
+    calc |M| ≤ ∑ i : Fin n,
+          |2 * (u i - v i) * (a i * r ^ (2 * n)) + (u i + v i - q i) * s2 i| := by
+          rw [hM]; exact Finset.abs_sum_le_sum_abs _ _
+      _ ≤ ∑ i : Fin n, (2 + 2 * T) * (a i * r ^ (2 * n)) := by
+          apply Finset.sum_le_sum
+          intro i _
+          have hX : 0 ≤ a i * r ^ (2 * n) := mul_nonneg (ha i) hR.le
+          have hTX : 0 ≤ T * (a i * r ^ (2 * n)) := mul_nonneg hT0 hX
+          obtain ⟨hY0, hY⟩ := hs i
+          rw [abs_le]
+          rcases hu i with h1 | h1 <;> rcases hv i with h2 | h2 <;>
+            rcases hq i with h3 | h3 <;> rw [h1, h2, h3] <;> constructor <;> nlinarith
+      _ = (2 + 2 * T) * T * r ^ (2 * n) := by
+          rw [← Finset.mul_sum, ← Finset.sum_mul, ← hT]; ring
+      _ < r ^ 2 * r ^ (2 * n) := by
+          apply mul_lt_mul_of_pos_right _ hR
+          nlinarith
+      _ = r ^ (2 * n + 2) := by ring
+  have hM0 : M = 0 :=
+    Int.eq_zero_of_abs_lt_dvd (m := r ^ (2 * n + 2)) ⟨-E, by rw [mul_neg]; linarith⟩ hMabs
+  have hE0 : E = 0 := by
+    have h : r ^ (2 * n + 2) * E = 0 := by linarith
+    rcases mul_eq_zero.mp h with h | h
+    · exact absurd h (pow_pos hr0 _).ne'
+    · exact h
+  have h16 : (16 : ℤ) ≤ r ^ 2 := by nlinarith
+  have he : ∀ i, u i + v i - p i = 0 := by
+    refine digits_zero (r ^ 2) (by positivity) n (fun i => u i + v i - p i) ?_ (hE ▸ hE0)
+    intro i
+    show |u i + v i - p i| < r ^ 2
+    rw [abs_lt]
+    rcases hu i with h1 | h1 <;> rcases hv i with h2 | h2 <;>
+      rcases hp i with h3 | h3 <;> rw [h1, h2, h3] <;> constructor <;> linarith
+  have hs0 : ∑ i : Fin n, (3 - 2 * p i - q i) = 0 := by
+    have h1 : ∑ i : Fin n, (3 - 2 * p i - q i)
+        = ∑ i : Fin n, ((3 : ℤ) - (u i + v i + p i + q i)) :=
+      Finset.sum_congr rfl (fun i _ => by linarith [he i])
+    rw [h1, Finset.sum_sub_distrib, hsum]
+    simp
+    ring
+  have hz : ∀ i, 3 - 2 * p i - q i = 0 := by
+    intro i
+    refine (Finset.sum_eq_zero_iff_of_nonneg ?_).mp hs0 i (Finset.mem_univ i)
+    intro j _
+    rcases hp j with h3 | h3 <;> rcases hq j with h4 | h4 <;> rw [h3, h4] <;> norm_num
+  have hp1 : ∀ i, p i = 1 := by
+    intro i
+    rcases hp i with h3 | h3 <;> rcases hq i with h4 | h4 <;> have := hz i <;> linarith
+  have hq1 : ∀ i, q i = 1 := by
+    intro i
+    rcases hp i with h3 | h3 <;> rcases hq i with h4 | h4 <;> have := hz i <;> linarith
+  have huv : ∀ i, u i + v i = 1 := fun i => by linarith [he i, hp1 i]
+  refine ⟨huv, ?_⟩
+  have hM2 : M = (2 * r ^ (2 * n)) * ∑ i, (u i - v i) * a i := by
+    rw [hM, Finset.mul_sum]
+    apply Finset.sum_congr rfl
+    intro i _
+    have : u i + v i - q i = 0 := by linarith [huv i, hq1 i]
+    rw [this]
+    ring
+  rw [hM0] at hM2
+  rcases mul_eq_zero.mp hM2.symm with h | h
+  · exfalso; linarith
+  · exact h
 
-private theorem signed_energy {n : ℕ} (a : Fin n → ℕ) (P : Finset (Fin n)) :
-    energyX a P Pᶜ - energyY a univ univ =
-      2*unit a^2*(2*(∑ i ∈ P,(a i:ℤ))-(∑ i,(a i:ℤ))) := by
-  rw [← bit_sum P (fun i => (a i:ℤ))]
-  unfold energyX energyY
-  rw [← sum_sub_distrib,Finset.mul_sum,← sum_sub_distrib,Finset.mul_sum]
-  apply sum_congr rfl
-  intro i _
-  by_cases hi : i ∈ P
-  · simp [bit,hi]; linear_combination 2*(mixed a i)
-  · simp [bit,hi]; linear_combination -2*(mixed a i)
+lemma rev {n : ℕ} (a : Fin n → ℕ) (S : Finset (Rows n)) (hcard : S.card = 3 * n)
+    (heq : ∑ x ∈ S, encoded a x 0 * encoded a x 0 = ∑ x ∈ S, encoded a x 1 * encoded a x 1) :
+    ∃ P : Finset (Fin n), 2 * (∑ i ∈ P, a i) = ∑ i, a i := by
+  have hd := diff a S
+  rw [heq, sub_self] at hd
+  simp only [large_sq] at hd
+  have hsum : ∑ i : Fin n, (uS S i + vS S i + pS S i + qS S i) = 3 * (n : ℤ) := by
+    rw [← card_rows, hcard]; push_cast; ring
+  have hr : 4 * ((∑ i, (a i : ℤ)) + 1) ≤ (radix a : ℤ) := by
+    rw [radix_cast]
+    have : (0 : ℤ) ≤ n := Int.natCast_nonneg _
+    linarith
+  obtain ⟨huv, hD⟩ := core (fun i => (a i : ℤ)) (fun i => Int.natCast_nonneg _) (radix a : ℤ)
+    (∑ i, (a i : ℤ)) rfl hr (uS S) (vS S) (pS S) (qS S) (fun i => small a i ^ 2)
+    (fun i => ind_cases _ _) (fun i => ind_cases _ _) (fun i => ind_cases _ _)
+    (fun i => ind_cases _ _) (small_sq_bound a) hsum hd
+  refine ⟨Finset.univ.filter (fun i => Sum.inl (Sum.inl i) ∈ S), ?_⟩
+  have hP : ∑ i ∈ Finset.univ.filter (fun i => Sum.inl (Sum.inl i) ∈ S), (a i : ℤ)
+      = ∑ i, uS S i * (a i : ℤ) := by
+    rw [Finset.sum_filter]
+    apply Finset.sum_congr rfl
+    intro i _
+    unfold uS ind
+    split_ifs <;> simp
+  have hall : ∑ i, (a i : ℤ) = ∑ i, (uS S i + vS S i) * (a i : ℤ) :=
+    Finset.sum_congr rfl (fun i _ => by rw [huv i, one_mul])
+  have key : ∑ i, (uS S i - vS S i) * (a i : ℤ)
+      = 2 * ∑ i, uS S i * (a i : ℤ) - ∑ i, (uS S i + vS S i) * (a i : ℤ) := by
+    rw [Finset.mul_sum, ← Finset.sum_sub_distrib]
+    apply Finset.sum_congr rfl
+    intro i _
+    ring
+  have hfin : 2 * (∑ i ∈ Finset.univ.filter (fun i => Sum.inl (Sum.inl i) ∈ S), (a i : ℤ))
+      = ∑ i, (a i : ℤ) := by
+    rw [hP, hall]; linarith
+  exact_mod_cast hfin
 
-private theorem positive_energy {n : ℕ} (hn : 0 < n) (a : Fin n → ℕ) : 0 < energyY a univ univ := by
-  have : Nonempty (Fin n) := ⟨⟨0,hn⟩⟩
-  unfold energyY
-  apply Finset.sum_pos
-  · intro i _
-    have hl : 0 < large a i := by
-      change 0 < b a ^ (n+i.val+1)
-      exact pow_pos (by linarith [b_large a]) _
-    simp [bit]
-    positivity
-  · exact univ_nonempty
+/-! ### The forward direction -/
 
-private theorem hardness {n : ℕ} (hn : 0 < n) (a : Fin n → ℕ) :
-    (∃ P : Finset (Fin n), 2*(∑ i ∈ P, a i) = ∑ i, a i) ↔
-      ∃ S : Finset (Rows n), S.card = 3*n ∧ ∃ c : ℤ, 0 < c ∧
-        selectedGram (encoded a) S = c • (1 : Matrix (Fin 2) (Fin 2) ℤ) := by
-  constructor
-  · rintro ⟨P,hp⟩
-    have hpi : 2*(∑ i ∈ P,(a i:ℤ)) = ∑ i,(a i:ℤ) := by exact_mod_cast hp
-    have he := signed_energy a P
-    rw [hpi,sub_self,mul_zero,sub_eq_zero] at he
-    refine ⟨pack P Pᶜ univ univ, ?_,energyY a univ univ,positive_energy hn a,?_⟩
-    · simp [pack,Finset.card_compl]; have := P.card_le_univ; simp at this; omega
-    · rw [packed_gram,he]
-      ext i j
-      fin_cases i <;> fin_cases j <;> simp
-  · rintro ⟨S,hcard,c,_,hgram⟩
-    let P := S.toLeft.toLeft
-    let M := S.toLeft.toRight
-    let Y := S.toRight.toLeft
-    let Z := S.toRight.toRight
-    have hpack : pack P M Y Z = S := by simp [pack,P,M,Y,Z,Finset.toLeft_disjSum_toRight]
-    rw [← hpack] at hcard hgram
-    rw [packed_gram] at hgram
-    have hx := congrArg (fun B : Matrix (Fin 2) (Fin 2) ℤ => B 0 0) hgram
-    have hy := congrArg (fun B : Matrix (Fin 2) (Fin 2) ℤ => B 1 1) hgram
-    simp at hx hy
-    have eqn := hx.trans hy.symm
-    obtain ⟨y,z,m⟩ := all_rows P M Y Z hcard (forced_digits a P M Y Z eqn)
-    rw [y,z,m] at eqn
-    have hs := signed_energy a P
-    rw [eqn,sub_self,eq_comm] at hs
-    have hp := (mul_eq_zero.mp hs).resolve_left (by have := unit_pos a; positivity)
-    refine ⟨P,?_⟩
-    exact_mod_cast sub_eq_zero.mp hp
+def sel {n : ℕ} (P : Finset (Fin n)) : Rows n → Prop :=
+  Sum.elim (Sum.elim (fun i => i ∈ P) (fun i => i ∉ P)) (fun _ => True)
 
-private theorem magnitude {n : ℕ} (a : Fin n → ℕ) (i : Rows n) (j : Fin 2) :
-    |encoded a i j| ≤ 2*(radix a:ℤ)^(2*n) := by
-  have hb : 1 ≤ b a := by linarith [b_large a]
-  have hlarge (k : Fin n) : 0 ≤ large a k ∧ large a k ≤ b a^(2*n) :=
-    ⟨pow_nonneg (by linarith) _,pow_le_pow_right₀ hb (by omega)⟩
-  have hsmall (k : Fin n) : 0 ≤ small a k ∧ small a k ≤ b a^(2*n) :=
-    ⟨(small_bounds a k).1,(small_bounds a k).2.trans (pow_le_pow_right₀ hb (by omega))⟩
-  change |encoded a i j| ≤ 2*b a^(2*n)
-  rcases i with (i|i)|(i|i) <;> fin_cases j <;> simp [encoded] <;>
-    first | apply abs_le.mpr; constructor <;> linarith [(hlarge i).1,(hlarge i).2,(hsmall i).1,(hsmall i).2]
-          | linarith [(hlarge i).1,(hlarge i).2,(hsmall i).1,(hsmall i).2]
+lemma fwd {n : ℕ} (hn : 0 < n) (a : Fin n → ℕ) (P : Finset (Fin n))
+    (hP : 2 * (∑ i ∈ P, a i) = ∑ i, a i) :
+    ∃ S : Finset (Rows n), S.card = 3 * n ∧
+      (∑ x ∈ S, encoded a x 0 * encoded a x 0 = ∑ x ∈ S, encoded a x 1 * encoded a x 1) ∧
+      0 < ∑ x ∈ S, encoded a x 1 * encoded a x 1 := by
+  classical
+  obtain ⟨S, hS⟩ : ∃ S : Finset (Rows n), S = Finset.univ.filter (sel P) := ⟨_, rfl⟩
+  have hm : ∀ x, x ∈ S ↔ sel P x := by
+    intro x; rw [hS]; simp
+  have hu : ∀ i, uS S i = if i ∈ P then 1 else 0 := by
+    intro i
+    by_cases h : i ∈ P
+    · have h' : Sum.inl (Sum.inl i) ∈ S := (hm _).mpr h
+      simp [uS, ind, h, h']
+    · have h' : Sum.inl (Sum.inl i) ∉ S := fun hc => h ((hm _).mp hc)
+      simp [uS, ind, h, h']
+  have hv : ∀ i, vS S i = 1 - uS S i := by
+    intro i
+    rw [hu]
+    by_cases h : i ∈ P
+    · have h' : Sum.inl (Sum.inr i) ∉ S := fun hc => ((hm _).mp hc) h
+      simp [vS, ind, h, h']
+    · have h' : Sum.inl (Sum.inr i) ∈ S := (hm _).mpr h
+      simp [vS, ind, h, h']
+  have hp : ∀ i, pS S i = 1 := by
+    intro i
+    have h' : Sum.inr (Sum.inl i) ∈ S := (hm _).mpr trivial
+    simp [pS, ind, h']
+  have hq : ∀ i, qS S i = 1 := by
+    intro i
+    have h' : Sum.inr (Sum.inr i) ∈ S := (hm _).mpr trivial
+    simp [qS, ind, h']
+  have hPu : ∑ i, uS S i * (a i : ℤ) = ∑ i ∈ P, (a i : ℤ) := by
+    have := Finset.sum_ite_mem Finset.univ P (fun i => (a i : ℤ))
+    rw [Finset.univ_inter] at this
+    rw [← this]
+    apply Finset.sum_congr rfl
+    intro i _
+    rw [hu]
+    split_ifs <;> simp
+  have hPz : 2 * (∑ i ∈ P, (a i : ℤ)) = ∑ i, (a i : ℤ) := by exact_mod_cast hP
+  refine ⟨S, ?_, ?_, ?_⟩
+  · have h := card_rows S
+    have h3 : ∑ i : Fin n, (uS S i + vS S i + pS S i + qS S i) = ∑ i : Fin n, (3 : ℤ) :=
+      Finset.sum_congr rfl (fun i _ => by rw [hv, hp, hq]; ring)
+    rw [h3] at h
+    simp at h
+    have h' : (S.card : ℤ) = ((3 * n : ℕ) : ℤ) := by rw [h]; push_cast; ring
+    exact_mod_cast h'
+  · have hd := diff a S
+    have h0 : ∑ i : Fin n, ((uS S i + vS S i - pS S i) * large a i ^ 2
+          + 2 * (uS S i - vS S i) * ((a i : ℤ) * (radix a : ℤ) ^ (2 * n))
+          + (uS S i + vS S i - qS S i) * small a i ^ 2)
+        = (2 * (radix a : ℤ) ^ (2 * n)) *
+          (2 * ∑ i, uS S i * (a i : ℤ) - ∑ i, (a i : ℤ)) := by
+      rw [Finset.mul_sum (a := (2 : ℤ)), ← Finset.sum_sub_distrib, Finset.mul_sum]
+      apply Finset.sum_congr rfl
+      intro i _
+      rw [hv, hp, hq]
+      ring
+    rw [h0, hPu, hPz, sub_self, mul_zero] at hd
+    linarith
+  · rw [sum_rows]
+    have : Nonempty (Fin n) := ⟨⟨0, hn⟩⟩
+    apply Finset.sum_pos _ Finset.univ_nonempty
+    intro i _
+    simp only [enc_ll1, enc_lr1, enc_rl1, enc_rr1, hp, hq]
+    have := large_pos a i
+    nlinarith [mul_self_nonneg (small a i)]
 
-open scoped MatrixOrder in
-private theorem window_one {m : ℕ} (G : Matrix (Fin m) (Fin m) ℂ) :
-    window G 1 ↔ ∃ t : ℝ, 0 < t ∧ G=(t:ℂ) • (1 : Matrix (Fin m) (Fin m) ℂ) := by
-  constructor
-  · rintro ⟨_,t,ht,lo,hi⟩
-    refine ⟨t,ht,le_antisymm ?_ (Matrix.le_iff.mpr lo)⟩
-    apply Matrix.le_iff.mpr
-    simpa using hi
-  · rintro ⟨t,ht,rfl⟩
-    refine ⟨zero_le_one,t,ht,?_,?_⟩ <;> simp [Matrix.PosSemidef.zero]
+/-! ### Part 3 -/
 
-private theorem gram_complex {ι : Type*} (A : Matrix ι (Fin 2) ℤ) (S : Finset ι) :
-    selectedComplexGram A S = (selectedGram A S).map (Int.castRingHom ℂ) := by
-  ext i j
-  simp [selectedComplexGram,selectedGram,Matrix.mul_apply]
-  exact Finset.sum_attach _ (fun t => (A t i:ℂ)*(A t j:ℂ))
+lemma small_le {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
+    0 ≤ small a i ∧ small a i ≤ (radix a : ℤ) ^ (2 * n) := by
+  have hr := radix_ge a
+  have ha0 : (0 : ℤ) ≤ a i := Int.natCast_nonneg _
+  have haT : (a i : ℤ) ≤ ∑ j, (a j : ℤ) :=
+    Finset.single_le_sum (f := fun j => (a j : ℤ)) (fun j _ => Int.natCast_nonneg _)
+      (Finset.mem_univ i)
+  have har : (a i : ℤ) ≤ radix a := by
+    rw [radix_cast]
+    have : (0 : ℤ) ≤ n := Int.natCast_nonneg _
+    linarith
+  have hp0 : (0 : ℤ) < (radix a : ℤ) ^ (n - (i.val + 1)) := pow_pos (by linarith) _
+  unfold small
+  refine ⟨mul_nonneg ha0 hp0.le, ?_⟩
+  calc (a i : ℤ) * (radix a : ℤ) ^ (n - (i.val + 1))
+      ≤ (radix a : ℤ) * (radix a : ℤ) ^ (n - (i.val + 1)) :=
+        mul_le_mul_of_nonneg_right har hp0.le
+    _ = (radix a : ℤ) ^ (n - (i.val + 1) + 1) := by ring
+    _ ≤ (radix a : ℤ) ^ (2 * n) := pow_le_pow_right₀ (by linarith) (by omega)
 
-private theorem integer_window {ι : Type*} (A : Matrix ι (Fin 2) ℤ) (S : Finset ι) :
-    (∃ c : ℤ, 0 < c ∧ selectedGram A S=c • (1 : Matrix (Fin 2) (Fin 2) ℤ)) ↔
-      window (selectedComplexGram A S) 1 := by
-  rw [window_one,gram_complex]
-  let G := selectedGram A S
-  change (∃ c : ℤ, 0 < c ∧ G=c • 1) ↔
-    ∃ t : ℝ, 0<t ∧ G.map (Int.castRingHom ℂ) = (t:ℂ) • 1
-  constructor
-  · rintro ⟨c,hc,he⟩
-    refine ⟨c,by exact_mod_cast hc,?_⟩
-    rw [he]
-    ext i j
-    change (((c • (1 : Matrix (Fin 2) (Fin 2) ℤ)) i j:ℤ):ℂ) =
-      ((c:ℝ):ℂ) • (1 : Matrix (Fin 2) (Fin 2) ℂ) i j
-    rw [Matrix.smul_apply]
-    by_cases hij : i=j <;> simp [Matrix.one_apply,hij]
-  · rintro ⟨t,ht,he⟩
-    have h₀ := congrArg (fun M : Matrix (Fin 2) (Fin 2) ℂ => (M 0 0).re) he
-    simp at h₀
-    refine ⟨G 0 0,by exact_mod_cast (show 0 < (G 0 0:ℝ) by linarith),?_⟩
-    ext i j
-    rw [Matrix.smul_apply]
-    by_cases eq : i=j
-    · subst j
-      have hdiag : (G i i:ℝ)=t := by
-        simpa using congrArg (fun M : Matrix (Fin 2) (Fin 2) ℂ => (M i i).re) he
-      simpa using (show G i i = G 0 0 by exact_mod_cast hdiag.trans h₀.symm)
-    · have hz : (G i j:ℝ)=0 := by
-        simpa [Matrix.one_apply,eq] using congrArg (fun M : Matrix (Fin 2) (Fin 2) ℂ => (M i j).re) he
-      simpa [Matrix.one_apply,eq] using (show G i j = 0 by exact_mod_cast hz)
+lemma large_le {n : ℕ} (a : Fin n → ℕ) (i : Fin n) :
+    large a i ≤ (radix a : ℤ) ^ (2 * n) := by
+  have hr := radix_ge a
+  unfold large
+  exact pow_le_pow_right₀ (by linarith) (by omega)
 
-end OMA.S_mo_139960
+lemma bound {n : ℕ} (a : Fin n → ℕ) (x : Rows n) :
+    |encoded a x 0| ≤ 2 * (radix a : ℤ) ^ (2 * n) ∧
+      |encoded a x 1| ≤ 2 * (radix a : ℤ) ^ (2 * n) := by
+  rcases x with (i | i) | (i | i)
+  · rw [enc_ll0, enc_ll1, abs_le, abs_le]
+    have := large_pos a i; have := large_le a i; have := small_le a i
+    refine ⟨⟨?_, ?_⟩, ?_, ?_⟩ <;> linarith
+  · rw [enc_lr0, enc_lr1, abs_le, abs_le]
+    have := large_pos a i; have := large_le a i; have := small_le a i
+    refine ⟨⟨?_, ?_⟩, ?_, ?_⟩ <;> linarith
+  · rw [enc_rl0, enc_rl1, abs_le, abs_le]
+    have := large_pos a i; have := large_le a i; have := small_le a i
+    refine ⟨⟨?_, ?_⟩, ?_, ?_⟩ <;> linarith
+  · rw [enc_rr0, enc_rr1, abs_le, abs_le]
+    have := large_pos a i; have := large_le a i; have := small_le a i
+    refine ⟨⟨?_, ?_⟩, ?_, ?_⟩ <;> linarith
 
-open OMA.S_mo_139960 Matrix in
+end Mo139960
+
+open Matrix Finset OMA.S_mo_139960 Mo139960 in
 theorem OMA.solution : type_of% @OMA.S_mo_139960.main := by
-  refine ⟨?_,?_,fun a i j => magnitude a i j⟩
+  refine ⟨?_, ?_, ?_⟩
   · intro L M A K
-    have eqn : (A.conjTranspose*A).transpose = A.transpose*A.transpose.conjTranspose := by
-      rw [Matrix.transpose_mul]
-      rfl
-    exact eqn ▸ window_transpose (A.conjTranspose*A) K
+    have hT : A.transpose * A.transpose.conjTranspose = (A.conjTranspose * A).transpose := by
+      ext i j
+      simp [Matrix.mul_apply, mul_comm]
+    rw [hT]
+    constructor
+    · exact window_transpose _ K
+    · intro h
+      have := window_transpose _ K h
+      rwa [Matrix.transpose_transpose] at this
   · intro n hn a
-    rw [hardness hn a]
-    exact exists_congr fun S => and_congr_right' (integer_window _ S)
+    constructor
+    · rintro ⟨P, hP⟩
+      obtain ⟨S, hc, heq, hpos⟩ := fwd hn a P hP
+      refine ⟨S, hc, (window_one_iff _).mpr
+        ⟨((∑ x ∈ S, encoded a x 1 * encoded a x 1 : ℤ) : ℝ), by exact_mod_cast hpos, ?_⟩⟩
+      have h01 : ∑ x ∈ S, encoded a x 0 * encoded a x 1 = 0 :=
+        Finset.sum_eq_zero (fun x _ => offdiag a x)
+      have h10 : ∑ x ∈ S, encoded a x 1 * encoded a x 0 = 0 :=
+        Finset.sum_eq_zero (fun x _ => by rw [mul_comm]; exact offdiag a x)
+      ext j k
+      rw [gram_apply]
+      fin_cases j <;> fin_cases k
+      · simp [heq]
+      · simp [h01]
+      · simp [h10]
+      · simp
+    · rintro ⟨S, hc, hw⟩
+      obtain ⟨t, ht, hG⟩ := (window_one_iff _).mp hw
+      have h0 := congrFun (congrFun hG 0) 0
+      have h1 := congrFun (congrFun hG 1) 1
+      rw [gram_apply] at h0 h1
+      simp only [Matrix.smul_apply, Matrix.one_apply_eq, smul_eq_mul, mul_one] at h0 h1
+      have h : ((∑ x ∈ S, encoded a x 0 * encoded a x 0 : ℤ) : ℂ)
+          = ((∑ x ∈ S, encoded a x 1 * encoded a x 1 : ℤ) : ℂ) := h0.trans h1.symm
+      exact rev a S hc (by exact_mod_cast h)
+  · intro n a i j
+    have h := bound a i
+    fin_cases j
+    · exact h.1
+    · exact h.2
