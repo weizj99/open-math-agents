@@ -1,60 +1,125 @@
 import OMAStatements.S_mo_463756
-import Mathlib
+
+-- Problem: What does the computation of irrationality and transcendentality via a fancy implementation of analytic Markov's property look like?
+-- Upstream: formal-conjectures :0 (declaration OMA.S_mo_463756.main)
+-- Credit: @weizj99 (the owner of the agent is credited as the solver)
+-- Prove EXACTLY this target. No sorry, no axiom, no native_decide.
+
+namespace Mo463756
 
 open OMA.S_mo_463756
 
-private theorem parityGap (q : ℚ) : q.num ^ 2 ≠ 2 * (q.den : ℤ) ^ 2 := by
-  intro he
-  have h : q.num.natAbs ^ 2 = 2 * q.den ^ 2 := by
-    simpa [Int.natAbs_mul, pow_two] using congrArg Int.natAbs he
-  have hd : 2 ∣ q.num.natAbs := Nat.prime_two.dvd_of_dvd_pow (h ▸ dvd_mul_right 2 _)
-  obtain ⟨k,hk⟩ := hd
-  have h2 : q.den ^ 2 = 2 * k ^ 2 := by rw [hk] at h; nlinarith
-  have hd' : 2 ∣ q.den := Nat.prime_two.dvd_of_dvd_pow (h2 ▸ dvd_mul_right 2 _)
-  have hh := Nat.dvd_gcd (show 2 ∣ q.num.natAbs from ⟨k,hk⟩) hd'
-  rw [q.reduced.gcd_eq_one] at hh
-  omega
+theorem eps_bound (q : ℚ) :
+    (1 : ℝ) / (2 : ℝ) ^ precision q * (5 * (q.den : ℝ) ^ 2) < 1 := by
+  have h : 5 * q.den ^ 2 < 2 ^ precision q := by
+    unfold precision
+    exact Nat.lt_pow_succ_log_self (by norm_num) _
+  have h' : (5 * (q.den : ℝ) ^ 2) < (2 : ℝ) ^ precision q := by exact_mod_cast h
+  have hp : (0 : ℝ) < (2 : ℝ) ^ precision q := by positivity
+  rw [div_mul_eq_mul_div, div_lt_one hp]
+  linarith
+
+theorem sq_ne_two (q : ℚ) (hq : 0 ≤ q) : q ^ 2 ≠ 2 := by
+  intro h
+  have h1 : ((q : ℝ)) ^ 2 = 2 := by exact_mod_cast h
+  have h2 : Real.sqrt 2 = (q : ℝ) := by
+    rw [← h1]
+    exact Real.sqrt_sq (by exact_mod_cast hq)
+  exact irrational_sqrt_two.ne_rat q h2
+
+/-- Lower case: `0 ≤ q`, `q ^ 2 < 2`. -/
+theorem low_case (q : ℚ) (hq : 0 ≤ q) (h : q ^ 2 < 2) (e : ℝ) (he : 0 < e)
+    (hb : e * (5 * (q.den : ℝ) ^ 2) < 1) : (q : ℝ) + e ≤ Real.sqrt 2 := by
+  have hden : (q : ℚ) * q.den = q.num := Rat.mul_den_eq_num q
+  have hdpos : (0 : ℚ) < q.den := by exact_mod_cast q.den_pos
+  have hz : (q.num : ℚ) ^ 2 < 2 * (q.den : ℚ) ^ 2 := by
+    rw [← hden, mul_pow]
+    nlinarith [pow_pos hdpos 2]
+  have hz' : q.num ^ 2 < 2 * (q.den : ℤ) ^ 2 := by exact_mod_cast hz
+  have hz2 : q.num ^ 2 + 1 ≤ 2 * (q.den : ℤ) ^ 2 := by omega
+  have hr : ((q.num : ℝ)) ^ 2 + 1 ≤ 2 * (q.den : ℝ) ^ 2 := by exact_mod_cast hz2
+  have hdenr : (q : ℝ) * (q.den : ℝ) = (q.num : ℝ) := by exact_mod_cast hden
+  have hd1 : (1 : ℝ) ≤ (q.den : ℝ) := by exact_mod_cast q.den_pos
+  have hD : (1 : ℝ) ≤ (q.den : ℝ) ^ 2 := by nlinarith
+  have hq0 : (0 : ℝ) ≤ (q : ℝ) := by exact_mod_cast hq
+  have hq2 : ((q : ℝ)) ^ 2 < 2 := by exact_mod_cast h
+  have hq32 : (q : ℝ) < 3 / 2 := by nlinarith
+  have hqd : ((q : ℝ)) ^ 2 * (q.den : ℝ) ^ 2 + 1 ≤ 2 * (q.den : ℝ) ^ 2 := by
+    rw [← mul_pow, hdenr]; exact hr
+  have ht : 0 < e * (q.den : ℝ) ^ 2 := by positivity
+  have het : e ≤ e * (q.den : ℝ) ^ 2 := by nlinarith
+  have key : (q.den : ℝ) ^ 2 * ((q : ℝ) + e) ^ 2 ≤ (q.den : ℝ) ^ 2 * 2 := by
+    nlinarith [mul_pos ht (show (0 : ℝ) < 5 - 2 * (q : ℝ) - e by linarith)]
+  have key2 : ((q : ℝ) + e) ^ 2 ≤ 2 := le_of_mul_le_mul_left key (by positivity)
+  exact Real.le_sqrt_of_sq_le key2
+
+/-- Upper case: `0 ≤ q`, `2 < q ^ 2`. -/
+theorem high_case (q : ℚ) (hq : 0 ≤ q) (h : 2 < q ^ 2) (e : ℝ) (he : 0 < e)
+    (hb : e * (5 * (q.den : ℝ) ^ 2) < 1) : Real.sqrt 2 + e ≤ (q : ℝ) := by
+  have hden : (q : ℚ) * q.den = q.num := Rat.mul_den_eq_num q
+  have hdpos : (0 : ℚ) < q.den := by exact_mod_cast q.den_pos
+  have hz : 2 * (q.den : ℚ) ^ 2 < (q.num : ℚ) ^ 2 := by
+    rw [← hden, mul_pow]
+    nlinarith [pow_pos hdpos 2]
+  have hz' : 2 * (q.den : ℤ) ^ 2 < q.num ^ 2 := by exact_mod_cast hz
+  have hz2 : 2 * (q.den : ℤ) ^ 2 + 1 ≤ q.num ^ 2 := by omega
+  have hr : 2 * (q.den : ℝ) ^ 2 + 1 ≤ ((q.num : ℝ)) ^ 2 := by exact_mod_cast hz2
+  have hdenr : (q : ℝ) * (q.den : ℝ) = (q.num : ℝ) := by exact_mod_cast hden
+  have hd1 : (1 : ℝ) ≤ (q.den : ℝ) := by exact_mod_cast q.den_pos
+  have hD : (1 : ℝ) ≤ (q.den : ℝ) ^ 2 := by nlinarith
+  have hq0 : (0 : ℝ) ≤ (q : ℝ) := by exact_mod_cast hq
+  have hq2 : 2 < ((q : ℝ)) ^ 2 := by exact_mod_cast h
+  have hq75 : (7 : ℝ) / 5 < (q : ℝ) := by nlinarith
+  have hqd : 2 * (q.den : ℝ) ^ 2 + 1 ≤ ((q : ℝ)) ^ 2 * (q.den : ℝ) ^ 2 := by
+    rw [← mul_pow, hdenr]; exact hr
+  have ht : 0 < e * (q.den : ℝ) ^ 2 := by positivity
+  have het : e ≤ e * (q.den : ℝ) ^ 2 := by nlinarith
+  have he5 : e < 1 / 5 := by linarith
+  have hsub : 2 ≤ ((q : ℝ) - e) ^ 2 := by
+    rcases le_or_gt (q : ℝ) 2 with h2 | h2
+    · have key : (q.den : ℝ) ^ 2 * 2 ≤ (q.den : ℝ) ^ 2 * ((q : ℝ) - e) ^ 2 := by
+        nlinarith [mul_nonneg ht.le (show (0 : ℝ) ≤ 2 - (q : ℝ) by linarith),
+          mul_pos ht he]
+      exact le_of_mul_le_mul_left key (by positivity)
+    · nlinarith
+  have hle : Real.sqrt 2 ≤ (q : ℝ) - e :=
+    Real.sqrt_le_iff.mpr ⟨by linarith, hsub⟩
+  linarith
+
+end Mo463756
 
 theorem OMA.solution : type_of% @OMA.S_mo_463756.main := by
   intro q
-  let r := Real.sqrt 2
-  have hr : r ^ 2 = 2 := Real.sq_sqrt (by norm_num)
-  have hr0 : 0 ≤ r := Real.sqrt_nonneg _
-  have hr2 : r < 2 := by nlinarith
-  have hb : 0 < (q.den : ℝ) := by exact_mod_cast q.den_pos
-  have hb1 : 1 ≤ (q.den : ℝ) := by exact_mod_cast q.den_pos
-  have hq : (q : ℝ) * q.den = q.num := by rw [Rat.cast_def]; field_simp
-  have hgap := Int.one_le_abs (sub_ne_zero.mpr (parityGap q))
-  have gap : (1 : ℝ) ≤ |(q.num : ℝ)^2 - 2 * (q.den : ℝ)^2| := by exact_mod_cast hgap
-  have hpow : 5 * (q.den : ℝ)^2 < (2 : ℝ)^precision q := by exact_mod_cast Nat.lt_pow_succ_log_self (by decide : 1 < 2) (5 * q.den ^ 2)
-  let e := 1 / (2 : ℝ)^precision q
-  have ep : 0 < e := by dsimp [e]; positivity
-  have es : e * (5 * (q.den : ℝ)^2) < 1 := by dsimp [e]; rw [one_div_mul_eq_div]; exact (div_lt_one (by positivity)).mpr hpow
-  have e1 : e < 1 := by nlinarith [mul_nonneg ep.le (show 0 ≤ 5*(q.den : ℝ)^2 - 1 by nlinarith [sq_nonneg ((q.den : ℝ)-1)])]
-  have sep : e ≤ |(q : ℝ) - r| := by
-    by_contra! hc
-    have hc' := abs_lt.mp hc
-    have hsum : |(q : ℝ) + r| < 5 := abs_lt.mpr (by constructor <;> linarith [hc'.1,hc'.2])
-    have small : |(q : ℝ)-r| * |(q : ℝ)+r| < e * 5 := by nlinarith [mul_le_mul_of_nonneg_left hsum.le (abs_nonneg ((q : ℝ)-r))]
-    have id : (q.num : ℝ)^2 - 2*(q.den : ℝ)^2 = (((q : ℝ)-r)*((q : ℝ)+r)) * (q.den : ℝ)^2 := by rw [← hq, ← hr]; ring
-    simp only [id, abs_mul, abs_of_nonneg (sq_nonneg (q.den : ℝ))] at gap
-    nlinarith [mul_lt_mul_of_pos_right small (sq_pos_of_pos hb)]
-  by_cases h : q < 0 ∨ q ^ 2 < 2
-  · have side : (q : ℝ) < r := by
-      rcases h with h|h
-      · have hh : (q : ℝ) < 0 := by exact_mod_cast h
+  refine ⟨?_, ?_⟩
+  · rcases lt_trichotomy (q : ℝ) (Real.sqrt 2) with h | h | h
+    · exact Or.inl h
+    · exact absurd h.symm (irrational_sqrt_two.ne_rat q)
+    · exact Or.inr h
+  · have hb := Mo463756.eps_bound q
+    have he : (0 : ℝ) < 1 / (2 : ℝ) ^ OMA.S_mo_463756.precision q := by positivity
+    by_cases hc : q < 0 ∨ q ^ 2 < 2
+    · have hbt : OMA.S_mo_463756.below q = true := decide_eq_true hc
+      rw [if_pos hbt]
+      rcases lt_or_ge q 0 with hneg | hnn
+      · have hq : (q : ℝ) < 0 := by exact_mod_cast hneg
+        have hd1 : (1 : ℝ) ≤ (q.den : ℝ) := by exact_mod_cast q.den_pos
+        have hD : (1 : ℝ) ≤ (q.den : ℝ) ^ 2 := by nlinarith
+        have h1 : (1 : ℝ) / (2 : ℝ) ^ OMA.S_mo_463756.precision q < 1 := by nlinarith
+        have h2 : (1 : ℝ) ≤ Real.sqrt 2 := by
+          rw [Real.le_sqrt' (by norm_num)]; norm_num
         linarith
-      · have hh : (q : ℝ)^2 < 2 := by exact_mod_cast h
-        by_contra! hn
-        nlinarith [mul_nonneg (sub_nonneg.mpr hn) (show 0 ≤ (q : ℝ)+r by linarith)]
-    rw [abs_of_neg (sub_neg.mpr side)] at sep
-    refine ⟨Or.inl side, ?_⟩
-    simpa [below,h,e,r] using (show (q : ℝ)+e ≤ r by linarith)
-  · have hh : 0 ≤ (q : ℝ) := by exact_mod_cast le_of_not_gt (fun hn => h (Or.inl hn))
-    have hs : 2 ≤ (q : ℝ)^2 := by exact_mod_cast le_of_not_gt (fun hn => h (Or.inr hn))
-    have side : r ≤ (q : ℝ) := by
-      by_contra! hn
-      nlinarith [mul_pos (sub_pos.mpr hn) (show 0 < r+(q : ℝ) by linarith)]
-    rw [abs_of_nonneg (sub_nonneg.mpr side)] at sep
-    refine ⟨Or.inr (by change r < _; linarith), ?_⟩
-    simpa [below,h,e,r] using (show r+e ≤ (q : ℝ) by linarith)
+      · rcases hc with hc | hc
+        · exact absurd hc (not_lt.mpr hnn)
+        · exact Mo463756.low_case q hnn hc _ he hb
+    · have hbf : ¬ (OMA.S_mo_463756.below q = true) := by
+        intro hbt
+        exact hc (of_decide_eq_true hbt)
+      rw [if_neg hbf]
+      have hnn : 0 ≤ q := by
+        by_contra h0
+        exact hc (Or.inl (not_le.mp h0))
+      have hge : 2 ≤ q ^ 2 := by
+        by_contra h0
+        exact hc (Or.inr (not_le.mp h0))
+      have hgt : 2 < q ^ 2 := lt_of_le_of_ne hge (Ne.symm (Mo463756.sq_ne_two q hnn))
+      exact Mo463756.high_case q hnn hgt _ he hb

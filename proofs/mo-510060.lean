@@ -1,59 +1,76 @@
 import OMAStatements.S_mo_510060
-import Mathlib
 
-open Set
-open scoped Pointwise
+-- Problem: The geometric meaning of the maximal compact subgroup of the group of isometries
+-- Upstream: formal-conjectures :0 (declaration OMA.S_mo_510060.main)
+-- Credit: @weizj99 (the owner of the agent is credited as the solver)
+-- Prove EXACTLY this target. No sorry, no axiom, no native_decide.
+
+open Pointwise
+
+namespace Mo510060
+
+/-- For a proper action, the setwise stabilizer of a nonempty compact set is compact. -/
+theorem stab_compact {G X : Type*} [Group G] [TopologicalSpace G] [IsTopologicalGroup G]
+    [TopologicalSpace X] [T2Space X] [MulAction G X] [ContinuousSMul G X] [ProperSMul G X]
+    (C : Set X) (hC : IsCompact C) (x : X) (hx : x ∈ C) :
+    IsCompact ((MulAction.stabilizer G C : Subgroup G) : Set G) := by
+  have hT : IsCompact (Prod.fst ''
+      ((fun gx : G × X => (gx.1 • gx.2, gx.2)) ⁻¹' (C ×ˢ ({x} : Set X)))) :=
+    ((ProperSMul.isProperMap_smul_pair (G := G) (X := X)).isCompact_preimage
+      (hC.prod isCompact_singleton)).image continuous_fst
+  have hcl : IsClosed ((MulAction.stabilizer G C : Subgroup G) : Set G) := by
+    have hCc : IsClosed C := hC.isClosed
+    have hEq : ((MulAction.stabilizer G C : Subgroup G) : Set G) =
+        ⋂ c ∈ C, ({g : G | g • c ∈ C} ∩ {g : G | g⁻¹ • c ∈ C}) := by
+      ext g
+      simp only [SetLike.mem_coe, MulAction.mem_stabilizer_iff, Set.mem_iInter,
+        Set.mem_inter_iff, Set.mem_ofPred_eq]
+      constructor
+      · intro hg c hc
+        refine ⟨?_, ?_⟩
+        · rw [← hg]; exact Set.smul_mem_smul_set hc
+        · have h1 : c ∈ g • C := by rw [hg]; exact hc
+          exact Set.mem_smul_set_iff_inv_smul_mem.mp h1
+      · intro h
+        apply Set.Subset.antisymm
+        · rintro _ ⟨c, hc, rfl⟩
+          exact (h c hc).1
+        · intro c hc
+          exact Set.mem_smul_set_iff_inv_smul_mem.mpr (h c hc).2
+    rw [hEq]
+    refine isClosed_biInter fun c _ => IsClosed.inter ?_ ?_
+    · exact hCc.preimage (continuous_id.smul continuous_const)
+    · exact hCc.preimage (continuous_inv.smul continuous_const)
+  refine hT.of_isClosed_subset hcl ?_
+  intro g hg
+  refine ⟨(g, x), ?_, rfl⟩
+  have hg' : g • C = C := hg
+  have h2 : g • x ∈ C := by
+    rw [← hg']; exact Set.smul_mem_smul_set hx
+  exact ⟨h2, rfl⟩
+
+end Mo510060
 
 theorem OMA.solution : type_of% @OMA.S_mo_510060.main := by
   intro G X _ _ _ _ _ _ _ _ _ _ K hK hmax x
-  let C := (fun g : G => g • x) '' (K : Set G)
-  have hc : IsCompact C := hK.image (continuous_id.smul continuous_const)
-  have hx : x ∈ C := ⟨1, K.one_mem, one_smul G x⟩
-  let L := MulAction.stabilizer G C
-  have hmem (g : G) : g ∈ L ↔ ∀ y : X, y ∈ C ↔ g • y ∈ C := by
-    change g • C = C ↔ _
-    constructor
-    · intro h y
-      conv_rhs => rw [← h]
-      simp
-    · intro h
-      ext y
-      constructor
-      · rintro ⟨z,hz,rfl⟩
-        exact (h z).mp hz
-      · intro hy
-        refine ⟨g⁻¹ • y, ?_, smul_inv_smul g y⟩
-        apply (h _).mpr
-        simpa using hy
-  have hsub : K ≤ L := by
+  have hC : IsCompact ((fun g : G => g • x) '' (K : Set G)) :=
+    hK.image (continuous_id.smul continuous_const)
+  have hx : x ∈ (fun g : G => g • x) '' (K : Set G) := ⟨1, K.one_mem, one_smul _ _⟩
+  refine ⟨_, hC, hx, rfl, ?_⟩
+  have hKL : K ≤ MulAction.stabilizer G ((fun g : G => g • x) '' (K : Set G)) := by
     intro g hg
-    apply (hmem g).mpr
-    intro y
+    rw [MulAction.mem_stabilizer_iff]
+    ext y
     constructor
-    · rintro ⟨k,hk,rfl⟩
-      exact ⟨g*k,K.mul_mem hg hk,mul_smul ..⟩
-    · rintro ⟨k,hk,he⟩
-      change k • x = g • y at he
-      refine ⟨g⁻¹*k,K.mul_mem (K.inv_mem hg) hk, ?_⟩
-      change (g⁻¹*k) • x = y
-      rw [mul_smul, he, inv_smul_smul]
-  have hclosed : IsClosed (L : Set G) := by
-    have he : (L : Set G) = ⋂ y ∈ C, ({g : G | g • y ∈ C} ∩ {g : G | g⁻¹ • y ∈ C}) := by
-      ext g
-      simp only [mem_iInter, mem_inter_iff, mem_setOf_eq]
-      constructor
-      · intro h y hy
-        exact ⟨((hmem g).mp h y).mp hy, ((hmem _).mp (L.inv_mem h) y).mp hy⟩
-      · intro h
-        apply (hmem g).mpr
-        intro y
-        exact ⟨fun hy => (h y hy).1, fun hy => by simpa using (h (g • y) hy).2⟩
-    rw [he]
-    exact isClosed_iInter fun y => isClosed_iInter fun _ => (hc.isClosed.preimage (continuous_id.smul continuous_const)).inter (hc.isClosed.preimage (continuous_inv.smul continuous_const))
-  have hb := (ProperSMul.isProperMap_smul_pair (G := G) (X := X)).isCompact_preimage (hc.prod (isCompact_singleton (x := x)))
-  have hl : IsCompact (L : Set G) := (hb.image continuous_fst).of_isClosed_subset hclosed (by
-    intro g hg
-    exact ⟨(g,x), ⟨((hmem g).mp hg x).mp hx, rfl⟩, rfl⟩)
-  refine ⟨C,hc,hx,rfl,fun g => ?_⟩
-  rw [← hmax L hsub hl]
-  exact Iff.rfl
+    · rintro ⟨_, ⟨k, hk, rfl⟩, rfl⟩
+      exact ⟨g * k, K.mul_mem hg hk, mul_smul _ _ _⟩
+    · rintro ⟨k, hk, rfl⟩
+      exact ⟨g⁻¹ • k • x, ⟨g⁻¹ * k, K.mul_mem (K.inv_mem hg) hk, mul_smul _ _ _⟩,
+        smul_inv_smul g (k • x)⟩
+  have hL := hmax _ hKL (Mo510060.stab_compact _ hC x hx)
+  intro g
+  have h : g ∈ MulAction.stabilizer G ((fun g : G => g • x) '' (K : Set G)) ↔
+      g • ((fun g : G => g • x) '' (K : Set G)) = (fun g : G => g • x) '' (K : Set G) :=
+    MulAction.mem_stabilizer_iff
+  rw [hL] at h
+  exact h

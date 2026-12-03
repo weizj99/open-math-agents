@@ -1,41 +1,84 @@
 import OMAStatements.S_mo_482060
+
+-- Problem: Can an SDE be made to follow the flow lines of a vector field?
+-- Upstream: formal-conjectures :0 (declaration OMA.S_mo_482060.main)
+-- Credit: @weizj99 (the owner of the agent is credited as the solver)
+-- Prove EXACTLY this target. No sorry, no axiom, no native_decide.
 import Mathlib
 
-open OMA.S_mo_482060 MeasureTheory ProbabilityTheory
+namespace Mo482060
 
-private lemma diffusion (t w : ℝ) : HasDerivAt (F t) (V (F t w)) w := by
-  have h := (((hasDerivAt_id w).pow 2).sub_const t).div_const 2
-  have he : (F t) = fun x => (id x, ((id ^ 2) x - t) / 2) := rfl
-  rw [he]
-  convert (hasDerivAt_id w).prodMk h using 1 <;> simp [F, V, id] <;> ring
+open MeasureTheory ProbabilityTheory
+open scoped NNReal
+open OMA.S_mo_482060
 
-private lemma drift (t w : ℝ) : deriv (fun u => F u w) t + (1 / 2 : ℝ) • deriv (deriv (F t)) w = 0 := by
-  have ht : HasDerivAt (fun u => F u w) ((0, -1 / 2) : ℝ × ℝ) t := by
-    convert (hasDerivAt_const t w).prodMk (((hasDerivAt_id t).const_sub (w^2)).div_const 2) using 1 <;> norm_num [F, id]
-  have hd : deriv (F t) = fun z => (1, z) := funext fun z => (diffusion t z).deriv
-  have hdd : deriv (fun z : ℝ => ((1 : ℝ), z)) w = (0, 1) := ((hasDerivAt_const w (1 : ℝ)).prodMk (hasDerivAt_id w)).deriv
-  rw [ht.deriv, hd, hdd]
-  ext <;> norm_num
+lemma lip : LipschitzWith 1 V := by
+  refine LipschitzWith.of_dist_le_mul ?_
+  intro p q
+  simp only [V, NNReal.coe_one, one_mul, Prod.dist_eq, dist_self]
+  exact max_le (le_trans dist_nonneg (le_max_left _ _)) (le_max_left _ _)
 
+lemma curve_zero : curve 0 = 0 := by
+  simp [curve, Prod.ext_iff]
+
+lemma curve_deriv (s : ℝ) : HasDerivAt curve (V (curve s)) s := by
+  have h1 : HasDerivAt (fun x : ℝ => x) (1 : ℝ) s := hasDerivAt_id s
+  have h2 : HasDerivAt (fun x : ℝ => x ^ 2 / 2) s s := by
+    have := ((hasDerivAt_id s).pow 2).div_const 2
+    exact this.congr_deriv (by simp)
+  exact h1.prodMk h2
+
+lemma F_contDiff : ContDiff ℝ ⊤ (Function.uncurry F) := by
+  have : Function.uncurry F = fun p : ℝ × ℝ => (p.2, (p.2 ^ 2 - p.1) / 2) := by
+    funext p
+    rfl
+  rw [this]
+  exact contDiff_snd.prodMk (((contDiff_snd.pow 2).sub contDiff_fst).div_const 2)
+
+lemma F_w (t w : ℝ) : HasDerivAt (F t) ((1 : ℝ), w) w := by
+  have h1 : HasDerivAt (fun x : ℝ => x) (1 : ℝ) w := hasDerivAt_id w
+  have h2 : HasDerivAt (fun x : ℝ => (x ^ 2 - t) / 2) w w := by
+    have := (((hasDerivAt_id w).pow 2).sub_const t).div_const 2
+    exact this.congr_deriv (by simp)
+  exact h1.prodMk h2
+
+lemma F_t (t w : ℝ) : HasDerivAt (fun u => F u w) ((0 : ℝ), (-(1 / 2) : ℝ)) t := by
+  have h1 : HasDerivAt (fun _ : ℝ => w) (0 : ℝ) t := hasDerivAt_const t w
+  have h2 : HasDerivAt (fun u : ℝ => (w ^ 2 - u) / 2) (-(1 / 2) : ℝ) t := by
+    have := ((hasDerivAt_id t).const_sub (w ^ 2)).div_const 2
+    exact this.congr_deriv (by ring)
+  exact h1.prodMk h2
+
+lemma F_ww (t w : ℝ) : HasDerivAt (deriv (F t)) ((0 : ℝ), (1 : ℝ)) w := by
+  have h : deriv (F t) = fun x : ℝ => ((1 : ℝ), x) := by
+    funext x
+    exact (F_w t x).deriv
+  rw [h]
+  exact (hasDerivAt_const w (1 : ℝ)).prodMk (hasDerivAt_id w)
+
+lemma not_range (t w : ℝ) (ht : 0 < t) : F t w ∉ Set.range curve := by
+  rintro ⟨s, hs⟩
+  simp only [curve, F, Prod.mk.injEq] at hs
+  obtain ⟨h1, h2⟩ := hs
+  subst h1
+  linarith
+
+end Mo482060
+
+open MeasureTheory ProbabilityTheory in
+open scoped NNReal in
 theorem OMA.solution : type_of% @OMA.S_mo_482060.main := by
-  refine ⟨?_, ?_, ?_, ?_, fun t w => ⟨diffusion t w, drift t w⟩, ?_⟩
-  · apply LipschitzWith.of_dist_le_mul
-    intro p q
-    simpa [V, Prod.dist_eq] using (le_max_left (dist p.1 q.1) (dist p.2 q.2))
-  · simp [curve, Prod.ext_iff]
-  · intro s
-    have he : F 0 = curve := by funext x; simp [F, curve]
-    simpa [he] using diffusion 0 s
-  · unfold Function.uncurry F
-    fun_prop
+  refine ⟨Mo482060.lip, Mo482060.curve_zero, Mo482060.curve_deriv, Mo482060.F_contDiff, ?_, ?_⟩
+  · intro t w
+    refine ⟨?_, ?_⟩
+    · exact Mo482060.F_w t w
+    · rw [(Mo482060.F_t t w).deriv, (Mo482060.F_ww t w).deriv]
+      ext <;> simp
   · intro Ω _ P _ W hW
-    filter_upwards [hW.eval_zero_ae_eq_zero] with ω hω
-    constructor
-    · simp [hω, F, curve]
-    · intro t ht hm
-      obtain ⟨s, hs⟩ := hm
-      have h₁ : s = W t ω := congrArg Prod.fst hs
-      have h₂ : s^2 / 2 = ((W t ω)^2 - (t : ℝ)) / 2 := congrArg Prod.snd hs
-      rw [h₁] at h₂
-      have hp : 0 < (t : ℝ) := ht
-      linarith
+    filter_upwards [hW.eval_zero_ae_eq_zero] with ω h0
+    refine ⟨?_, ?_⟩
+    · have h0' : W 0 ω = 0 := h0
+      rw [h0']
+      simp [OMA.S_mo_482060.F, OMA.S_mo_482060.curve]
+    · intro t ht
+      exact Mo482060.not_range _ _ (by exact_mod_cast ht)

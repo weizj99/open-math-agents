@@ -1,38 +1,66 @@
 import OMAStatements.S_mo_161823
-import Mathlib
 
-open OMA.S_mo_161823
+-- Problem: Analytic version of the Cartan lemma
+-- Upstream: formal-conjectures :0 (declaration OMA.S_mo_161823.main)
+-- Credit: @weizj99 (the owner of the agent is credited as the solver)
+-- Prove EXACTLY this target. No sorry, no axiom, no native_decide.
 
-private lemma sum_fun_eq {n : ℕ} {X : Type} (f : Fin n → X → ℝ) :
-    (∑ k, f k) = fun x => ∑ k, f k x := by
-  funext x
-  exact Finset.sum_apply x _ f
+namespace Mo161823Sol
+
+theorem analyticOn_sum' {n : ℕ} {M : Set (Fin n → ℝ)} (f : Fin n → (Fin n → ℝ) → ℝ)
+    (hf : ∀ i, AnalyticOn ℝ (f i) M) : AnalyticOn ℝ (fun x => ∑ i, f i x) M := by
+  have h : ∀ s : Finset (Fin n), AnalyticOn ℝ (fun x => ∑ i ∈ s, f i x) M := by
+    intro s
+    induction s using Finset.induction_on with
+    | empty => simpa using (analyticOn_const : AnalyticOn ℝ (fun _ : Fin n → ℝ => (0 : ℝ)) M)
+    | insert i s hi ih =>
+      have := (hf i).add ih
+      refine this.congr ?_
+      intro x _
+      simp [Finset.sum_insert hi]
+  exact h Finset.univ
+
+end Mo161823Sol
 
 theorem OMA.solution : type_of% @OMA.S_mo_161823.main := by
-  classical
-  intro n M _ a b ha hb hn hw
-  let D := fun x => ∑ k, a k x * a k x
-  have hd : ∀ x ∈ M, D x ≠ 0 := by
+  intro n M _ a b ha hb hne hw
+  obtain ⟨haA, _⟩ := ha
+  obtain ⟨hbA, hbS, hbN⟩ := hb
+  have hD : ∀ x ∈ M, (∑ k, a k x * a k x) ≠ 0 := by
     intro x hx
-    obtain ⟨i, hi⟩ := hn x hx
-    exact ne_of_gt (Finset.sum_pos' (fun k _ => mul_self_nonneg (a k x))
-      ⟨i, Finset.mem_univ _, mul_self_pos.mpr hi⟩)
-  let N := fun (j : Fin n) x => ∑ k, a k x * b k j x
-  refine ⟨fun j x => N j x / D x, ⟨?_, ?_⟩, ?_⟩
-  · intro j x hx
-    apply AnalyticWithinAt.div _ _ (hd x hx)
-    · simpa only [sum_fun_eq, N] using (Finset.analyticWithinAt_sum (f := fun k x => a k x * b k j x) Finset.univ (fun k _ => (ha.1 k x hx).mul (hb.1 k j x hx)))
-    · simpa only [sum_fun_eq, D] using (Finset.analyticWithinAt_sum (f := fun k x => a k x * a k x) Finset.univ (fun k _ => (ha.1 k x hx).mul (ha.1 k x hx)))
+    obtain ⟨i, hi⟩ := hne x hx
+    have : 0 < ∑ k, a k x * a k x :=
+      Finset.sum_pos' (fun k _ => mul_self_nonneg _) ⟨i, Finset.mem_univ _, mul_self_pos.mpr hi⟩
+    exact this.ne'
+  refine ⟨fun j x => (∑ i, a i x * b i j x) / (∑ k, a k x * a k x), ⟨?_, ?_⟩, ?_⟩
+  · intro j
+    exact AnalyticOn.div
+      (Mo161823Sol.analyticOn_sum' (fun i x => a i x * b i j x) (fun i => (haA i).mul (hbA i j)))
+      (Mo161823Sol.analyticOn_sum' (fun k x => a k x * a k x) (fun k => (haA k).mul (haA k)))
+      hD
   · intro x hx v hv
-    simp only [← mul_div_assoc, ← Finset.sum_div, N, Finset.mul_sum]
-    rw [Finset.sum_comm]
-    have h (k : Fin n) : ∑ i, v i * (a k x * b k i x) = 0 := by
-      simpa only [Finset.mul_sum, mul_left_comm, mul_zero] using
-        congrArg (fun t => a k x * t) (hb.2.2 x hx v hv k)
-    simp [h]
+    have h0 : ∑ j, v j * ∑ i, a i x * b i j x = 0 := by
+      simp_rw [Finset.mul_sum]
+      rw [Finset.sum_comm]
+      apply Finset.sum_eq_zero
+      intro i _
+      have h := hbN x hx v hv i
+      calc ∑ j, v j * (a i x * b i j x) = a i x * ∑ j, v j * b i j x := by
+            rw [Finset.mul_sum]; apply Finset.sum_congr rfl; intros; ring
+        _ = 0 := by rw [h, mul_zero]
+    show ∑ j, v j * ((∑ i, a i x * b i j x) / (∑ k, a k x * a k x)) = 0
+    simp_rw [← mul_div_assoc]
+    rw [← Finset.sum_div, h0, zero_div]
   · intro x hx i j
-    rw [← mul_div_assoc, ← mul_div_assoc, ← sub_div, div_eq_iff (hd x hx)]
-    simp only [N, D, Finset.mul_sum, ← Finset.sum_sub_distrib]
+    have hD' := hD x hx
+    show a i x * ((∑ k, a k x * b k j x) / (∑ k, a k x * a k x))
+      - a j x * ((∑ k, a k x * b k i x) / (∑ k, a k x * a k x)) = b i j x
+    rw [mul_div_assoc', mul_div_assoc', ← sub_div, div_eq_iff hD']
+    rw [Finset.mul_sum, Finset.mul_sum, Finset.mul_sum, ← Finset.sum_sub_distrib]
     apply Finset.sum_congr rfl
     intro k _
-    linear_combination -(a k x) * (hw x hx k i j)
+    have h1 := hw x hx i j k
+    have h2 := hbS x hx k j
+    have h3 := hbS x hx k i
+    rw [h2, h3]
+    linear_combination (-(a k x)) * h1
